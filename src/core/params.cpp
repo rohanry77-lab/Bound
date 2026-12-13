@@ -133,7 +133,7 @@ ConsensusParams make_mainnet() {
 }
 
 // Milestone 10: regtest, Bitcoin's private test network: blocks cost a couple of hashes, the
-// difficulty never moves, and halvings come every 150 blocks so tests can reach them.
+// difficulty never moves, and the subsidy follows mainnet's 210,000-block halving schedule.
 ConsensusParams make_regtest() {
     ConsensusParams p;
     p.network_name = "regtest";
@@ -147,7 +147,7 @@ ConsensusParams make_regtest() {
 
     p.target_spacing = 10 * 60;
     p.initial_subsidy = 50 * kCoin;
-    p.halving_interval = 150;
+    p.halving_interval = 210'000;
     p.max_block_size = 1'000'000;
     p.address_version = 0xf0;  // testnet's, as Bitcoin's regtest shares testnet's
     p.coinbase_maturity = 100;

@@ -15,7 +15,7 @@ first step on the [road to mainnet](mainnet-roadmap.md).
   - Launch day mines the real genesis (milestone 15).
 - **Regtest** is Bitcoin's private test network:
   - any CPU finds a block instantly, and the difficulty never moves;
-  - halvings come every 150 blocks, so tests can reach them;
+  - the subsidy follows mainnet's 210,000-block halving schedule;
   - it's for trying things, and for app development, on one machine.
 
 ## Files

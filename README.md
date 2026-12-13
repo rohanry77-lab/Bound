@@ -59,6 +59,10 @@ Everything is written here, the way Bitcoin Core does it, rather than borrowed f
   (`bound-explorer`), JSON-RPC with `bound-cli`, and `bound-server`, which sets a Linux server
   up in one command per job: a node, the explorer over HTTPS, a seeder, health reports
   ([running a server](docs/running-a-server.md)).
+- **Operations and exchanges.** The [mainnet readiness audit](docs/mainnet-readiness.md) records
+  the checks, open risks and exact commands before public deployment. The
+  [exchange integration guide](docs/exchange-integration.md) covers deposit addresses,
+  confirmation monitoring, reconciliation, reorg handling and a reviewed withdrawal flow.
 
 ## Download
 
@@ -94,7 +98,7 @@ its chain in its own data directory.
 | | Mainnet (live since 16/Nov/2026) | Testnet (live) | Regtest |
 |---|---|---|---|
 | Block time | 10 minutes | 60 seconds | 10 minutes |
-| Reward | 50 BOUND, halving every 210,000 blocks (~4 years) | 5 BOUND, halving every 2,100,000 blocks (~4 years) | 50 BOUND, halving every 150 blocks |
+| Reward | 50 BOUND, halving every 210,000 blocks (~4 years) | 5 BOUND, halving every 2,100,000 blocks (~4 years) | 50 BOUND, halving every 210,000 blocks |
 | Supply | 20,999,999.9769 BOUND, no premine | 20,999,999.727 BOUND | |
 | Proof of work | [BoundHash](docs/boundhash.md), 512 KiB per hash | BoundHash, 512 KiB per hash | BoundHash, 8 KiB per hash |
 | Difficulty | ASERT (Bitcoin Cash's aserti3-2d), every block, 2-day half-life, from difficulty 1 (2^22 hashes, a PC's quarter of an hour) and never below | retargets daily (1,440 blocks), at most 4×; from ~65,000 hashes a block | fixed and trivial: any CPU, instantly |

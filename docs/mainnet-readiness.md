@@ -253,6 +253,85 @@ explicit tagging decision.
 | 14 | Mining pre-start verification | PASS (checks only, mining NOT started) | Params verified (subsidy/halving/ASERT/maturity), payee address validated at node start, wallet locked-by-default with bounded unlock, loopback RPC + 0600 cookie/0700 datadir, payout accounting exact-Decimal end-to-end |
 | 15 | Mining start + reward verification | NOT RUN | Gate failures above (items 6/7/12/13) prohibit starting; no mainnet mining was performed |
 
+### Owner-operated external procedures (prepared 2026-12-13, not executed)
+
+These require owner authentication, independent machines, or external infrastructure
+that this environment does not have. Nothing below was executed; no values are guessed.
+
+**GitHub CI/release dispatch (owner only).** Requires an authenticated `gh` session
+and repo write access — neither exists here (`gh auth status`: not logged in; git has
+no credential helper, push dry-run fails on credentials). Owner steps:
+
+    gh auth login                      # interactive, owner credentials/MFA — never paste tokens anywhere else
+    gh workflow run ci.yml --ref main  # full CI incl. sanitizers/fuzz on committed code
+    gh workflow run release.yml        # dry run: artifacts only, nothing published (no tag needed)
+    gh run watch <run-id>              # record run ids for both
+    gh run download <release-run-id> -D artifacts   # verify SHA256SUMS + digests after download
+
+Pushing commits `8f95736..ccabe3b` (or a fresh candidate commit) is a prerequisite for
+dispatching current code; the four pre-existing modified files excluded from those
+commits (`CMakeLists.txt`, `src/core/params.cpp`, `README.md`, `docs/milestone-10.md`)
+need an explicit owner include/exclude decision first. Tagging/publishing remain
+separate approvals.
+
+**Two-node mainnet sync + chainwork snapshot (owner/hosts).** On two genuinely
+independent machines/providers, each with its own empty datadir:
+
+    boundd --mainnet --datadir <A> node --index        # machine A; RPC stays loopback
+    boundd --mainnet --datadir <B> node --index        # machine B
+
+Poll until both report the same tip, then at a common height H record from each:
+`bound-cli --mainnet --datadir <dir> getblockchaininfo` fields `blocks`,
+`bestblockhash`, and exact hex `chainwork` (`src/rpc/methods.cpp:113` — use this hex,
+**not** the float-rounded `boundd info` chain-work printout). Acceptance: identical
+block hash at height H and identical `chainwork` hex on both nodes, with timestamps.
+
+**`minimum_chain_work` configuration (after the snapshot above only).** Set mainnet's
+value (`src/core/params.cpp`, currently `0` at :116) to the verified snapshot work
+minus a safety margin (e.g. one day of work, measured as the chainwork delta between
+the two snapshots 24 h apart — computed from evidence at execution time, never
+assumed), encoded as `arith_uint256::from_hex("<hex>")`. Verify in a scratch build:
+fresh datadir syncs to tip with the candidate binary (headers store once past the
+floor; presync bounds memory below it, `src/net/peerman.cpp:469–478`), and synced
+nodes are unaffected. Only then commit it as a versioned release change with a test
+asserting `0 < minimum_chain_work <= snapshot tip work`. Testnet likewise, separately.
+
+**DNS seed diversity (infrastructure owner).** Current state from probes: both names
+resolve to the same two hosts (GCP 136.86.151.244, Azure 104.211.211.39); direct
+UDP/53 queries answered 2 A records from Azure and 0 from GCP. Outstanding: (1)
+investigate/fix the GCP seeder's empty answers (service + crawler logs on that host);
+(2) add at least one independent operator/region and point one seed name at it;
+(3) re-verify from an off-network vantage point that both names answer with live
+mainnet addresses.
+
+**Second-machine wallet restore (owner, secrets handled offline only).** Rehearse on
+regtest with a disposable wallet first: on machine A create a regtest wallet, note its
+address/balance, back up via `dumpseed` over loopback RPC while unlocked, transfer the
+words to machine B **offline only** (never chat/logs/tickets), `restorewallet
+"<words>" "<passphrase>"` on B, verify identical addresses/balance/txcount, then
+`walletlock` and wipe B's test datadir. Production-seed restore follows the identical
+steps on the owner's schedule; this document deliberately contains no seed material
+and no procedure here was executed.
+
+**Mainnet exchange dry run (owner/operator, read-only).** Against a synced mainnet
+node with `--index`, using the read-only helper only:
+
+    python3 contrib/exchange/bound_exchange.py --network mainnet status
+    python3 contrib/exchange/bound_exchange.py --network mainnet reconcile --address <addr>
+    python3 contrib/exchange/bound_exchange.py --network mainnet deposits \
+      --address <addr> --min-confirmations 6 --state <path>   # state file mode 0600
+
+Plus `withdraw-plan` (prints the exact call, sends nothing) for a small amount.
+No approval, broadcast, or fund movement is part of the dry run.
+
+**Mining pre-start gates (re-audited 2026-12-13).** Verified in code: reward schedule
+and ASERT parameters, payee address validated at startup, wallet locked by default
+with bounded unlock, loopback RPC with 0600 cookie in a 0700 datadir, exact-Decimal
+payout accounting, and the regtest end-to-end drill. **Not passed:** a genuine
+`minimum_chain_work` snapshot (above), two-node sync agreement, and owner
+authorization to start. Mining must not start until those clear; see the launch
+checklist below.
+
 ## Mainnet launch checklist
 
 Run these against the real mainnet data directory and record the output. Do not mark an item done
