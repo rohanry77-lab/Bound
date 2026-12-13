@@ -387,3 +387,61 @@ code {
   .mgmt-card-grid { grid-template-columns: 1fr; }
   .compact-select { max-width: 55%; }
 }
+
+/* ------------------------------------------------------------------
+   Polish pass (additive overrides; structure/classes/IDs unchanged)
+   ------------------------------------------------------------------ */
+:root {
+  --radius-lg: 20px;
+  --radius-md: 14px;
+  --shadow-card: 0 10px 30px rgba(0, 0, 0, .28);
+  --border-bright: #3b546e;
+}
+html { color-scheme: dark; }
+body {
+  background:
+    radial-gradient(900px 480px at 85% -10%, rgba(247, 147, 26, .10), transparent 60%),
+    radial-gradient(700px 420px at -10% 30%, rgba(66, 214, 154, .05), transparent 55%),
+    var(--bg);
+}
+::selection { background: rgba(247, 147, 26, .35); }
+main { max-width: 1120px; }
+h1 { letter-spacing: -1.2px; }
+.balance, .stat-card b, .tx-amount, .mgmt-line b, .mgmt-payout-amount b,
+.mining-payout-right { font-variant-numeric: tabular-nums; }
+button, a, input, select, .mgmt-tab, .nav-item { -webkit-tap-highlight-color: transparent; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible,
+.mgmt-tab:focus-visible, .nav-item:focus-visible {
+  outline: 2px solid var(--orange); outline-offset: 2px;
+}
+input, select { font-size: 16px; } /* prevents focus zoom on mobile browsers */
+.quick, .stat-card, .tx, .mgmt-card, .panel { transition: border-color .18s ease, transform .18s ease; }
+.quick:hover, .stat-card:hover, .tx:hover, .mgmt-card:hover {
+  border-color: var(--border-bright); transform: translateY(-1px);
+}
+.panel, .hero, .mining-hero { box-shadow: var(--shadow-card); }
+.empty {
+  border: 1px dashed var(--line); border-radius: var(--radius-md);
+  padding: 26px 16px; line-height: 1.6;
+}
+.nav-item { border-radius: 12px; transition: color .18s ease, background .18s ease; }
+.nav-item.selected { background: rgba(247, 147, 26, .12); }
+.connection i { transition: background .3s ease; }
+.mgmt-svg polyline { filter: drop-shadow(0 0 6px rgba(247, 147, 26, .35)); }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #2b3d52; border-radius: 6px; border: 2px solid var(--bg); }
+::-webkit-scrollbar-track { background: transparent; }
+@media (min-width: 900px) {
+  .stats-grid { grid-template-columns: repeat(4, 1fr); }
+  .bottom-nav {
+    left: 50%; right: auto; transform: translateX(-50%);
+    width: min(560px, 92%); bottom: 14px;
+    border: 1px solid var(--line); border-radius: 20px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, .45);
+  }
+  body { padding-bottom: 120px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .quick:hover, .stat-card:hover, .tx:hover, .mgmt-card:hover { transform: none; }
+}

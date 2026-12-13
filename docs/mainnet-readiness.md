@@ -211,6 +211,28 @@ not logged in; `git push` has no credential helper), aarch64/Windows packaging (
 cross-compiler/MSVC here), and any tag — all require owner authentication and an
 explicit tagging decision.
 
+### Mining pre-start checks (verified locally, 2026-12-13 — mining NOT started)
+
+- **Configuration:** mining is off unless `boundd node --mine <address>` or the
+  `setmining` RPC enables it (`src/app/main.cpp`, `src/rpc/methods.cpp`); the payee
+  address is validated against the active network's address version at startup
+  (`src/node/node.cpp`). Regtest difficulty is fixed/trivial, mainnet ASERT from
+  difficulty 1, coinbase maturity 100 on all networks (`src/core/params.cpp`).
+- **Wallet safety:** node wallet starts locked (seed forgotten until
+  `walletpassphrase`); unlock windows are bounded by timeout and `walletlock`
+  re-locks immediately. RPC is loopback-only with a per-start cookie (0600 file in
+  a 0700 datadir) — never expose RPC publicly.
+- **Payout accounting:** the management store ingests coinbase rewards as exact
+  Decimal TEXT and aggregates without float (`web/management.py`); session rewards
+  are TEXT since migration 4. The Phase 6 regtest drill verified send → confirm →
+  payout/ledger reconciliation end-to-end (actual chain fee 0.00000191 vs 0.01
+  reserved) on disposable wallets only.
+- **Before any production mining start:** the external blockers below must clear —
+  in particular a genuine `minimum_chain_work` snapshot (a fresh node otherwise
+  accepts the most-work chain it is fed, mitigated only by presync limits), an
+  external port probe confirming only 7333 is reachable, and a tested seed backup
+  restore on a second machine. Do not start mining to "test" these.
+
 ## Mainnet launch checklist
 
 Run these against the real mainnet data directory and record the output. Do not mark an item done
