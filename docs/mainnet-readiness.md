@@ -233,6 +233,26 @@ explicit tagging decision.
   external port probe confirming only 7333 is reachable, and a tested seed backup
   restore on a second machine. Do not start mining to "test" these.
 
+### Release-candidate status (2026-12-13, local commits `8f95736` + `c2eace6` + docs)
+
+| # | Item | Status | Evidence |
+|---|---|---|---|
+| 1 | Approved files committed locally | PASS | `8f95736` (36 files: Phase 5/6, hardening, tests, docs) + `c2eace6` (evidence doc); excluded pre-existing modifications (`CMakeLists.txt`, `src/core/params.cpp`, `README.md`, `docs/milestone-10.md`) and all data/backup/build artifacts remain unstaged |
+| 2 | Linux builds current code | PASS (x86_64 local) | `boundd`/`bound-cli`/`bound-explorer`/`bound-seeder`/`bound_tests`/`bound_fuzz` build from committed tree; full C++ suite 427 passed (1 disabled) |
+| 3 | Windows installer | BLOCKED (no Windows host; GitHub dispatch unauthenticated) | v1.1.0 installer evidence stands for `e3549ec` only |
+| 4 | Sanitizers/fuzz | PASS ASan/UBSan+fuzz; BLOCKED TSan execution here | ASan/UBSan build of current code: 427 passed (leak check disabled: Termux `/proc` sandbox). TSan builds but cannot execute on Termux (init memory-map failure even under `setarch -R`); CI TSan evidence remains @ `e3549ec`. `bound_fuzz` 300 runs/target clean |
+| 5 | Release artifacts/checksums | PARTIAL | Local x86_64 tarball assembled from committed-code binaries at `/tmp/opencode/release-artifacts/bound-1.1.0-x86_64-linux-gnu.tar.gz` (SHA-256 `5829b2de…e8df`, contents verified; local packaging, not the official vcpkg workflow). aarch64/Windows artifacts for current code BLOCKED as in #2/#3 |
+| 6 | Two independent mainnet nodes | BLOCKED | No independent second operator/host available; no node was started for this in this environment |
+| 7 | `minimum_chain_work` | BLOCKED | Still `0`; requires the item-6 snapshot (exact hex `chainwork` from two agreeing synced nodes). Not guessed |
+| 8 | DNS seeds | PARTIAL | Both names resolve publicly to the same two static IPs (GCP 136.86.151.244, Azure 104.211.211.39); direct UDP/53 queries answered: Azure returned 2 A records, GCP returned 0 answers at probe time. Seed *diversity* remains thin (same two hosts behind both names) |
+| 9 | Second-machine wallet restore | BLOCKED | Single machine available; no seed material was exposed or moved |
+| 10 | Mainnet exchange dry run | BLOCKED | Public explorer health endpoint returns 200, but a dry run against a synced mainnet *node* (the helper's RPC path) requires external node infrastructure/authorization |
+| 11 | Reorg drill + incident readiness | PARTIAL | Service-level reorg/reversal proven repeatedly (incl. ETH); incident runbook drafted ([incident-runbook.md](incident-runbook.md), owner fields pending). Live two-node reorg drill not run in this pass |
+| 12 | Final mainnet approval audit | BLOCKED | Cannot pass while items 6–10 lack external evidence |
+| 13 | Tag/push/publish | BLOCKED | Needs owner approval + GitHub authentication (none in this environment); nothing pushed or tagged |
+| 14 | Mining pre-start verification | PASS (checks only, mining NOT started) | Params verified (subsidy/halving/ASERT/maturity), payee address validated at node start, wallet locked-by-default with bounded unlock, loopback RPC + 0600 cookie/0700 datadir, payout accounting exact-Decimal end-to-end |
+| 15 | Mining start + reward verification | NOT RUN | Gate failures above (items 6/7/12/13) prohibit starting; no mainnet mining was performed |
+
 ## Mainnet launch checklist
 
 Run these against the real mainnet data directory and record the output. Do not mark an item done
