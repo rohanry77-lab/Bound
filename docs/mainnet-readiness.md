@@ -199,6 +199,18 @@ was done here. Manual unblock: `gh auth login`, commit the intended release cand
 dispatch `Release` as a dry run (`workflow_dispatch`, nothing published) for package
 evidence, then tag only on approval.
 
+Current-tree (release-candidate commit `8f95736`, 2026-12-13) local evidence, run on this
+Termux host: Linux x86_64 `boundd`/`bound-cli`/`bound_tests`/`bound_fuzz` build targets
+succeed; full C++ suite **427 passed** (1 documented disabled); self-mutating fuzz run
+(300 runs/target) clean; ASan+UBSan build **427 passed** with `detect_leaks=0`
+(LeakSanitizer cannot read `/proc/<pid>/task` in this sandbox); TSan build succeeds but
+execution fails at TSan init on this host's memory layout even under `setarch -R` —
+TSan *execution* evidence therefore remains the CI run above. Still blocked: GitHub
+dispatch/push for this commit (no credentials in this environment — `gh auth status`:
+not logged in; `git push` has no credential helper), aarch64/Windows packaging (no
+cross-compiler/MSVC here), and any tag — all require owner authentication and an
+explicit tagging decision.
+
 ## Mainnet launch checklist
 
 Run these against the real mainnet data directory and record the output. Do not mark an item done
