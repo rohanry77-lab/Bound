@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1018">
+<meta name="description" content="BOUND cryptocurrency wallet">
+<title>BOUND Wallet</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-logo">B</div>
+    <div><strong>BOUND</strong><small>Digital Wallet</small></div>
+  </div>
+  <div class="topbar-actions">
+    <button id="notifyBell" class="icon-button" type="button" aria-label="Mining notifications" title="Mining notifications">
+      <span aria-hidden="true">♢</span><b id="notifyCount" class="badge" hidden>0</b>
+    </button>
+    <div class="connection"><i id="connectionDot"></i><span id="connection">Connecting</span></div>
+  </div>
+</header>
+
+<main>
+<section id="home" class="page active">
+  <div class="welcome">
+    <div><span class="eyebrow">YOUR WALLET</span><h1>Overview</h1></div>
+    <span class="network-pill"><i></i> REGTEST</span>
+  </div>
+
+  <div class="hero">
+    <div class="hero-top"><span>Total balance</span><span class="coin-mark">B</span></div>
+    <div class="balance" id="balance">Loading...</div>
+    <div class="coin-name">BOUND <span>●</span> Available balance</div>
+    <div class="hero-divider"></div>
+    <div class="balance-details">
+      <div><small>Unconfirmed</small><b id="unconfirmed">—</b></div>
+      <div><small>Immature</small><b id="immature">—</b></div>
+    </div>
+  </div>
+
+  <div class="quick-actions">
+    <button class="quick" data-page="send"><span class="action-icon">↗</span><b>Send</b></button>
+    <button class="quick" data-page="receive"><span class="action-icon">↙</span><b>Receive</b></button>
+    <button class="quick" data-page="miningPage"><span class="action-icon">⌁</span><b>Mining</b></button>
+    <button class="quick" data-page="activity"><span class="action-icon">≡</span><b>Activity</b></button>
+  </div>
+
+  <div class="section-heading"><h2>Network overview</h2><span class="live-label">LIVE DATA</span></div>
+  <div class="stats-grid">
+    <div class="stat-card"><span>Block height</span><b id="height">—</b><small>Current chain</small></div>
+    <div class="stat-card"><span>Mining status</span><b id="mining">—</b><small id="hashrate">Hash rate unavailable</small></div>
+    <div class="stat-card"><span>Wallet status</span><b id="walletStatus">—</b><small>Security state</small></div>
+    <div class="stat-card"><span>Transactions</span><b id="txcount">—</b><small>Wallet activity</small></div>
+  </div>
+
+  <div class="section-heading"><h2>Recent activity</h2><button class="text-button" data-page="activity">See all →</button></div>
+  <div id="recent" class="transaction-list"><div class="empty">Loading transactions...</div></div>
+</section>
+
+<section id="send" class="page">
+  <div class="page-heading"><span class="eyebrow">TRANSFER</span><h1>Send BOUND</h1><p>Transfer BOUND to another wallet.</p></div>
+  <div class="panel">
+    <label for="recipient">Recipient address</label>
+    <input id="recipient" autocomplete="off" placeholder="Enter BOUND address">
+    <label for="amount">Amount</label>
+    <div class="amount-wrap"><input id="amount" type="number" min="0" step="0.00000001" placeholder="0.00000000"><span>BOUND</span></div>
+    <div class="available">Available balance: <b id="sendBalance">—</b></div>
+    <button class="primary full" id="sendButton">Review transaction →</button>
+    <p class="note">Always verify the recipient address and amount before confirming.</p>
+  </div>
+</section>
+
+<section id="receive" class="page">
+  <div class="page-heading"><span class="eyebrow">GET PAID</span><h1>Receive BOUND</h1><p>Generate a fresh address to receive funds.</p></div>
+  <div class="panel receive-panel">
+    <div class="receive-symbol">B</div>
+    <h2>Your receiving address</h2>
+    <p class="muted">Generate an address from your wallet.</p>
+    <code id="address">No address generated yet</code>
+    <button class="primary full" id="newAddress">＋ Generate address</button>
+    <button class="secondary full" id="copyAddress">Copy address</button>
+    <p class="note">Only share your receiving address. Never share your wallet seed or passphrase.</p>
+  </div>
+</section>
+
+<section id="activity" class="page">
+  <div class="page-heading"><span class="eyebrow">WALLET RECORDS</span><h1>Activity</h1><p>Your recent wallet transactions.</p></div>
+  <div class="panel">
+    <div class="section-heading inside"><h2>Transactions</h2><button class="text-button" id="refreshActivity">Refresh ↻</button></div>
+    <div id="allTransactions" class="transaction-list"><div class="empty">Loading...</div></div>
+  </div>
+</section>
+
+<section id="miningPage" class="page">
+  <div class="page-heading"><span class="eyebrow">NETWORK CONTRIBUTION</span><h1>Mining</h1><p>Manage background mining on your BOUND node.</p></div>
+  <div class="mining-hero">
+    <div class="mining-icon">⌁</div>
+    <span class="eyebrow">MINING STATUS</span>
+    <h2 id="miningStatus">Loading...</h2>
+    <p id="miningDescription">Checking your node.</p>
+  </div>
+  <div class="stats-grid">
+    <div class="stat-card"><span>Hash rate</span><b id="mineHash">—</b><small>Hashes per second</small></div>
+    <div class="stat-card"><span>Blocks found</span><b id="blocksFound">—</b><small>By this miner</small></div>
+    <div class="stat-card"><span>Threads</span><b id="mineThreads">—</b><small>Mining workers</small></div>
+    <div class="stat-card"><span>Difficulty</span><b id="difficulty">—</b><small>Next block</small></div>
+  </div>
+  <div class="panel mining-rewards">
+    <div class="section-heading inside">
+      <h2>Mining rewards</h2>
+      <button class="text-button" id="refreshMining">Refresh ↻</button>
+    </div>
+    <p class="note">Reward figures below are calculated from actual coinbase transactions returned by the latest 100 wallet records.</p>
+    <div class="stats-grid reward-grid">
+      <div class="stat-card"><span>Current block</span><b id="mineHeight">—</b><small>Active chain</small></div>
+      <div class="stat-card"><span>Total rewards</span><b id="totalMiningRewards">—</b><small>Latest 100 records</small></div>
+      <div class="stat-card"><span>Confirmed rewards</span><b id="confirmedMiningRewards">—</b><small>100+ confirmations</small></div>
+      <div class="stat-card"><span>Pending rewards</span><b id="pendingMiningRewards">—</b><small>Awaiting maturity</small></div>
+    </div>
+    <div class="section-heading inside mining-history-heading">
+      <h2>Payout history</h2>
+      <span class="live-label">LATEST 100</span>
+    </div>
+    <div id="miningHistory" class="mining-history">
+      <div class="empty">Loading mining payouts...</div>
+    </div>
+  </div>
+  <div class="panel">
+    <h2>Mining configuration</h2>
+    <label for="threads">CPU threads</label>
+    <input id="threads" type="number" min="1" max="1024" value="1">
+    <label for="mineAddress">Payout address (optional)</label>
+    <input id="mineAddress" value="95AoWs4UCxxhthzKXudXTjBL4qCyMbmZdHiBH6KFwz7MbyGnEba" autocomplete="off">
+    <button class="primary full" id="startMining">Start mining</button>
+    <button class="secondary full" id="stopMining">Stop mining</button>
+    <p class="note">Mining uses CPU resources and may increase battery use and device temperature. Start with a low thread count.</p>
+  </div>
+  <div class="panel">
+    <div class="section-heading inside"><h2>Mining profiles</h2><span class="live-label">MULTI-ADDRESS</span></div>
+    <p class="muted">Profiles group a payout address with a thread setting. Importing an address never creates a new wallet address.</p>
+    <label for="mineProfileSelect">Active profile</label>
+    <select id="mineProfileSelect"><option value="">Loading profiles…</option></select>
+    <button class="primary full" id="applyMineProfile">Start / switch to profile</button>
+    <button class="secondary full" id="openMiningManagement" data-page="managementPage">Open mining management →</button>
+    <p class="note">Switching the payout address while mining asks for explicit confirmation. Already mined coins stay where they are.</p>
+  </div>
+</section>
+
+<section id="security" class="page">
+  <div class="page-heading"><span class="eyebrow">PROTECT YOUR FUNDS</span><h1>Security</h1><p>Manage access to your wallet.</p></div>
+  <div class="security-card">
+    <div class="security-icon">♢</div>
+    <div><b id="securityStatus">Checking wallet...</b><small>Wallet encryption status</small></div>
+  </div>
+  <div class="panel">
+    <h2>Unlock wallet</h2>
+    <label for="passphrase">Wallet passphrase</label>
+    <input id="passphrase" type="password" autocomplete="current-password" placeholder="Enter wallet passphrase">
+    <label for="timeout">Unlock duration</label>
+    <select id="timeout">
+      <option value="60">1 minute</option>
+      <option value="300">5 minutes</option>
+      <option value="900">15 minutes</option>
+      <option value="1800">30 minutes</option>
+      <option value="3600" selected>1 hour</option>
+    </select>
+    <button class="primary full" id="unlockWallet">Unlock wallet</button>
+    <button class="secondary full" id="lockWallet">Lock wallet now</button>
+  </div>
+  <div class="panel">
+    <h2>Wallet backup</h2>
+    <p class="muted">Keep your recovery seed in a secure offline location. Never send it to anyone or store it in a public cloud folder.</p>
+    <div class="security-warning">Never enter your recovery seed into this website or share it with support staff.</div>
+  </div>
+</section>
+
+<section id="networkPage" class="page">
+  <div class="page-heading"><span class="eyebrow">BLOCKCHAIN</span><h1>Network</h1><p>Live information from your local BOUND node.</p></div>
+  <div class="stats-grid">
+    <div class="stat-card"><span>Block height</span><b id="networkHeight">—</b><small>Active chain</small></div>
+    <div class="stat-card"><span>Mining</span><b id="networkMining">—</b><small>Node mining status</small></div>
+    <div class="stat-card"><span>Difficulty</span><b id="networkDifficulty">—</b><small>Next block</small></div>
+    <div class="stat-card"><span>Pending transactions</span><b id="pooledtx">—</b><small>Mempool</small></div>
+  </div>
+  <button class="secondary full" id="refreshNetwork">Refresh network data ↻</button>
+</section>
+
+<section id="managementPage" class="page">
+  <div class="page-heading">
+    <span class="eyebrow">ADDRESS &amp; PROFILE CONTROL</span>
+    <h1>Mining Management</h1>
+    <p>Manage payout addresses, profiles, reward history, reports and backups. No private keys are stored here.</p>
+  </div>
+
+  <div id="mgmtBanner" class="mgmt-banner" hidden></div>
+
+  <div class="mgmt-tabs" role="tablist" aria-label="Mining management sections">
+    <button class="mgmt-tab active" data-mgmt-tab="dashboard" role="tab">Dashboard</button>
+    <button class="mgmt-tab" data-mgmt-tab="addresses" role="tab">Addresses</button>
+    <button class="mgmt-tab" data-mgmt-tab="sessions" role="tab">Sessions</button>
+    <button class="mgmt-tab" data-mgmt-tab="payouts" role="tab">Payouts</button>
+    <button class="mgmt-tab" data-mgmt-tab="reports" role="tab">Reports</button>
+    <button class="mgmt-tab" data-mgmt-tab="events" role="tab">Events</button>
+    <button class="mgmt-tab" data-mgmt-tab="backups" role="tab">Backups</button>
+    <button class="mgmt-tab" data-mgmt-tab="network" role="tab">Node</button>
+  </div>
+
+  <div class="mgmt-tab-panel active" id="mgmtPanelDashboard">
+    <div class="section-heading inside"><h2>Live status</h2><button class="text-button" id="mgmtSync">Sync now ↻</button></div>
+    <div class="stats-grid">
+      <div class="stat-card"><span>Node</span><b id="mgmtNode">—</b><small id="mgmtSyncAt">Not synced yet</small></div>
+      <div class="stat-card"><span>Block height</span><b id="mgmtHeight">—</b><small>Active chain</small></div>
+      <div class="stat-card"><span>Hash rate</span><b id="mgmtHash">—</b><small>Node-wide</small></div>
+      <div class="stat-card"><span>Threads</span><b id="mgmtThreadsNow">—</b><small>Node-wide</small></div>
+      <div class="stat-card"><span>Difficulty</span><b id="mgmtDifficulty">—</b><small>Next block</small></div>
+      <div class="stat-card"><span>Active payout</span><b id="mgmtActive" class="mgmt-address">—</b><small>Current mining address</small></div>
+      <div class="stat-card"><span>Rewards observed</span><b id="mgmtRewardsTotal">—</b><small id="mgmtRewardsDetail">Confirmed + pending</small></div>
+      <div class="stat-card"><span>Pending</span><b id="mgmtRewardsPending">—</b><small>Awaiting maturity</small></div>
+    </div>
+
+    <div class="panel">
+      <div class="section-heading inside"><h2>Payout control</h2><span class="live-label">CONFIRM SWITCH</span></div>
+      <label for="mgmtProfileSelect">Mining profile</label>
+      <select id="mgmtProfileSelect"><option value="">Loading profiles…</option></select>
+      <label for="mgmtThreads">CPU threads</label>
+      <input id="mgmtThreads" type="number" min="1" max="1024" value="1">
+      <button class="primary full" id="mgmtStart">Start / switch to profile</button>
+      <button class="secondary full" id="mgmtStop">Stop mining</button>
+      <p class="note" id="mgmtControlNote">Selecting a different payout address while mining always asks for confirmation.</p>
+    </div>
+
+    <div class="panel">
+      <div class="section-heading inside"><h2>Recent payouts</h2><button class="text-button" data-mgmt-jump="payouts">See all →</button></div>
+      <div id="mgmtRecentPayouts" class="mgmt-list"><div class="empty">Loading…</div></div>
+    </div>
+
+    <div class="panel">
+      <div class="section-heading inside"><h2>Recent events</h2><button class="text-button" data-mgmt-jump="events">See all →</button></div>
+      <div id="mgmtRecentEvents" class="mgmt-list"><div class="empty">Loading…</div></div>
+    </div>
+
+    <div class="panel">
+      <div class="section-heading inside">
+        <h2>Hash rate &amp; rewards</h2>
+        <select id="mgmtStatsRange" class="compact-select"><option value="24">24 hours</option><option value="168">7 days</option><option value="720">30 days</option></select>
+      </div>
+      <div id="mgmtStatsChart" class="mgmt-chart"><div class="empty">Loading chart…</div></div>
+      <p class="note">Hash rate is node-wide. Reward bars come from observed coinbase records and may be incomplete for old addresses.</p>
+    </div>
+
+    <div class="panel">
+      <h2>Data sources &amp; limitations</h2>
+      <div id="mgmtLimitations" class="limitations"><div class="empty">Loading…</div></div>
+    </div>
+  </div>
+
+  <div class="mgmt-tab-panel" id="mgmtPanelAddresses">
+    <div class="panel">
+      <h2>Import an existing address</h2>
+      <p class="muted">Import addresses that already exist in this wallet. This screen never calls getnewaddress and never creates a new wallet address.</p>
+      <label for="mgmtAddressInput">BOUND address</label>
+      <input id="mgmtAddressInput" autocomplete="off" placeholder="Enter an existing BOUND address">
+      <label for="mgmtAddressLabel">Name</label>
+      <input id="mgmtAddressLabel" autocomplete="off" placeholder="e.g. Main miner">
+      <label for="mgmtAddressProfile">Profile name</label>
+      <input id="mgmtAddressProfile" autocomplete="off" placeholder="e.g. Primary profile">
+      <label for="mgmtAddressThreads">Threads for this profile</label>
+      <input id="mgmtAddressThreads" type="number" min="1" max="1024" value="1">
+      <label class="check-row"><input id="mgmtAllowExternal" type="checkbox" checked> Allow watch-only addresses not in this wallet</label>
+      <button class="primary full" id="mgmtImportAddress">Import existing address</button>
+      <button class="secondary full" id="mgmtDiscover">Find wallet addresses</button>
+    </div>
+    <div class="panel" id="mgmtDiscoverPanel" hidden>
+      <div class="section-heading inside"><h2>Wallet addresses found</h2><button class="text-button" id="mgmtDiscoverClose">Close</button></div>
+      <p class="note">Read-only discovery from current wallet outputs and recent transactions. Nothing is imported automatically.</p>
+      <div id="mgmtDiscoverList" class="mgmt-list"></div>
+    </div>
+    <div class="panel">
+      <div class="section-heading inside"><h2>Managed addresses</h2><button class="text-button" id="mgmtRefreshAddresses">Refresh ↻</button></div>
+      <label for="mgmtAddressSearch">Search</label>
+      <input id="mgmtAddressSearch" placeholder="Address or name">
+      <label class="check-row"><input id="mgmtIncludeArchived" type="checkbox"> Include archived addresses</label>
+      <button class="secondary full" id="mgmtExportAddresses">Export addresses CSV</button>
+      <div id="mgmtAddressList" class="mgmt-list"><div class="empty">Loading…</div></div>
+    </div>
+  </div>
+
+  <div class="mgmt-tab-panel" id="mgmtPanelSessions">
+    <div class="panel">
+      <div class="section-heading inside"><h2>Mining sessions</h2><button class="text-button" id="mgmtRefreshSessions">Refresh ↻</button></div>
+      <label for="mgmtSessionStatus">Status</label>
+      <select id="mgmtSessionStatus">
+        <option value="">All sessions</option>
+        <option value="running">Running</option>
+        <option value="stopped">Stopped</option>
+        <option value="switched">Switched</option>
+      </select>
+      <button class="secondary full" id="mgmtExportSessions">Export sessions CSV</button>
+      <div id="mgmtSessionList" class="mgmt-list"><div class="empty">Loading…</div></div>
+      <div class="mgmt-pager"><button class="secondary" id="mgmtSessionPrev">← Newer</button><span id="mgmtSessionPage">—</span><button class="secondary" id="mgmtSessionNext">Older →</button></div>
+    </div>
+  </div>
+
+  <div class="mgmt-tab-panel" id="mgmtPanelPayouts">
+    <div class="panel">
+      <div class="section-heading inside"><h2>Payout history</h2><button class="text-button" id="mgmtRefreshPayouts">Refresh ↻</button></div>
+      <label for="mgmtPayoutAddress">Address</label>
+      <select id="mgmtPayoutAddress"><option value="">All addresses</option></select>
+      <label for="mgmtPayoutSearch">Search</label>
+      <input id="mgmtPayoutSearch" placeholder="TXID, address or name">
+      <div class="filter-row">
+        <div><label for="mgmtPayoutStatus">Status</label><select id="mgmtPayoutStatus"><option value="">All</option><option value="confirmed">Confirmed</option><option value="pending">Pending</option><option value="orphan">Orphaned</option></select></div>
+        <div><label for="mgmtPayoutCategory">Type</label><select id="mgmtPayoutCategory"><option value="">All</option><option value="generate">Generate</option><option value="immature">Immature</option><option value="orphan">Orphan</option></select></div>
+      </div>
+      <div class="filter-row">
+        <div><label for="mgmtPayoutFrom">From</label><input id="mgmtPayoutFrom" type="date"></div>
+        <div><label for="mgmtPayoutTo">To</label><input id="mgmtPayoutTo" type="date"></div>
+      </div>
+      <label for="mgmtPayoutSort">Sort</label>
+      <select id="mgmtPayoutSort"><option value="time_desc">Newest first</option><option value="time_asc">Oldest first</option><option value="amount_desc">Largest amount</option><option value="amount_asc">Smallest amount</option><option value="height_desc">Highest block</option></select>
+      <button class="primary full" id="mgmtApplyPayouts">Apply filters</button>
+      <button class="secondary full" id="mgmtExportPayouts">Export filtered CSV</button>
+      <div class="stats-grid reward-grid">
+        <div class="stat-card"><span>Total</span><b id="mgmtPayoutTotal">—</b><small id="mgmtPayoutCount">0 records</small></div>
+        <div class="stat-card"><span>Confirmed</span><b id="mgmtPayoutConfirmed">—</b><small>Mature</small></div>
+        <div class="stat-card"><span>Pending</span><b id="mgmtPayoutPending">—</b><small>Immature</small></div>
+        <div class="stat-card"><span>Orphaned</span><b id="mgmtPayoutOrphan">—</b><small>Not payable</small></div>
+      </div>
+      <div id="mgmtPayoutList" class="mgmt-list"><div class="empty">Loading…</div></div>
+      <div class="mgmt-pager"><button class="secondary" id="mgmtPayoutPrev">← Newer</button><span id="mgmtPayoutPage">—</span><button class="secondary" id="mgmtPayoutNext">Older →</button></div>
+    </div>
+  </div>
+
+  <div class="mgmt-tab-panel" id="mgmtPanelReports">
+    <div class="panel">
+      <div class="section-heading inside"><h2>Reward report</h2><button class="text-button" id="mgmtRunReport">Run ↻</button></div>
+      <label for="mgmtReportAddress">Address</label>
+      <select id="mgmtReportAddress"><option value="">All addresses</option></select>
+      <div class="filter-row">
+        <div><label for="mgmtReportFrom">From</label><input id="mgmtReportFrom" type="date"></div>
+        <div><label for="mgmtReportTo">To</label><input id="mgmtReportTo" type="date"></div>
+      </div>
+      <button class="secondary full" id="mgmtExportReport">Export report CSV</button>
+      <div class="stats-grid reward-grid">
+        <div class="stat-card"><span>Report total</span><b id="mgmtReportTotal">—</b><small id="mgmtReportCount">0 records</small></div>
+        <div class="stat-card"><span>Confirmed</span><b id="mgmtReportConfirmed">—</b><small>Mature</small></div>
+      </div>
+      <h3 class="mgmt-subhead">Daily rewards</h3>
+      <div id="mgmtReportChart" class="mgmt-chart"><div class="empty">Run the report to draw the chart.</div></div>
+      <div id="mgmtReportRows" class="mgmt-list"></div>
+    </div>
+  </div>
+
+  <div class="mgmt-tab-panel" id="mgmtPanelEvents">
+    <div class="panel">
+      <div class="section-heading inside"><h2>Event log</h2><button class="text-button" id="mgmtRefreshEvents">Refresh ↻</button></div>
+      <div class="filter-row">
+        <div><label for="mgmtEventSeverity">Severity</label><select id="mgmtEventSeverity"><option value="">All</option><option value="info">Info</option><option value="success">Success</option><option value="warning">Warning</option><option value="error">Error</option></select></div>
+        <div><label for="mgmtEventFilter">Search</label><input id="mgmtEventFilter" placeholder="Message text"></div>
+      </div>
+      <label class="check-row"><input id="mgmtEventUnread" type="checkbox"> Unread only</label>
+      <button class="primary full" id="mgmtAckAll">Mark all read</button>
+      <button class="secondary full" id="mgmtExportEvents">Export events CSV</button>
+      <div id="mgmtEventList" class="mgmt-list"><div class="empty">Loading…</div></div>
+      <div class="mgmt-pager"><button class="secondary" id="mgmtEventPrev">← Newer</button><span id="mgmtEventPage">—</span><button class="secondary" id="mgmtEventNext">Older →</button></div>
+    </div>
+  </div>
+
+  <div class="mgmt-tab-panel" id="mgmtPanelBackups">
+    <div class="panel">
+      <div class="section-heading inside"><h2>Management database</h2><button class="text-button" id="mgmtRefreshBackups">Refresh ↻</button></div>
+      <p class="muted">This is a separate database for management data only. It never contains wallet keys, seeds, passwords or RPC credentials. Wallet and chain files are never touched.</p>
+      <div class="mgmt-status-row">
+        <span>Integrity</span><b id="mgmtIntegrity">Unknown</b>
+      </div>
+      <div class="mgmt-status-row">
+        <span>Schema version</span><b id="mgmtSchema">—</b>
+      </div>
+      <div class="mgmt-status-row">
+        <span>Database size</span><b id="mgmtDbSize">—</b>
+      </div>
+      <button class="primary full" id="mgmtCreateBackup">Create verified backup</button>
+      <button class="secondary full" id="mgmtCheckIntegrity">Run integrity check</button>
+      <div id="mgmtBackupList" class="mgmt-list"><div class="empty">Loading…</div></div>
+    </div>
+  </div>
+
+  <div class="mgmt-tab-panel" id="mgmtPanelNetwork">
+    <div class="panel">
+      <div class="section-heading inside"><h2>Node &amp; network</h2><button class="text-button" id="mgmtRefreshNetwork">Refresh ↻</button></div>
+      <div class="stats-grid">
+        <div class="stat-card"><span>Node RPC</span><b id="mgmtNodeRpc">—</b><small>Local connection</small></div>
+        <div class="stat-card"><span>Peers</span><b id="mgmtPeers">—</b><small>Connected</small></div>
+        <div class="stat-card"><span>Chain</span><b id="mgmtChain">—</b><small>Network</small></div>
+        <div class="stat-card"><span>Mempool</span><b id="mgmtMempool">—</b><small>Transactions</small></div>
+        <div class="stat-card"><span>Network hash rate</span><b id="mgmtNetworkHash">—</b><small>Estimated</small></div>
+        <div class="stat-card"><span>Address index</span><b id="mgmtIndex">—</b><small>Per-address history</small></div>
+      </div>
+      <h3 class="mgmt-subhead">Peer connections</h3>
+      <div id="mgmtPeerList" class="mgmt-list"></div>
+      <h3 class="mgmt-subhead">Node limitations</h3>
+      <div id="mgmtNetworkLimitations" class="limitations"></div>
+    </div>
+  </div>
+</section>
+</main>
+
+<nav class="bottom-nav">
+  <button class="nav-item selected" data-page="home"><span>⌂</span>Home</button>
+  <button class="nav-item" data-page="activity"><span>≡</span>Activity</button>
+  <button class="nav-item" data-page="miningPage"><span>⌁</span>Mining</button>
+  <button class="nav-item" data-page="networkPage"><span>◎</span>Network</button>
+  <button class="nav-item" data-page="security"><span>♢</span>Security</button>
+</nav>
+
+<div id="toast" class="toast" role="status"></div>
+<script src="/app.js?v=20261212-1"></script>
+</body>
+</html>

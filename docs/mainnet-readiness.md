@@ -1,0 +1,299 @@
+# Mainnet readiness audit
+
+**Status: not a declaration that mainnet is ready.** This is the audit record, the checks that
+have passed, and the checks an operator must still run against the real mainnet chain before
+calling the deployment secure. Mainnet's consensus parameters already exist in the code; this
+document does not change any of them.
+
+Date of this audit: 12 December 2026. Working tree: `Sonic-Bound/Bound`, version `1.1.0`, with
+two pre-existing local modifications noted below.
+
+## What was audited
+
+- consensus: `src/core/params.*`, `validation.*`, `consensus.*`, `pow.*`, `merkle.*`, `transaction.*`,
+  `block.*`, `genesis.*`, `asert`/difficulty, subsidies and supply;
+- networking: magic, ports, seeds, handshake, headers presync, peer limits, ban/discouragement;
+- mining: subsidy, coinbase maturity, block selection, thread limits, RPC mining controls;
+- wallet: key derivation, Argon2id + XChaCha20-Poly1305 encryption, locking, signing, coin selection;
+- RPC: method surface, cookie authentication, HTTP parsing and limits, loopback binding;
+- storage: chain directory separation, genesis/network metadata, block files, LevelDB;
+- explorer: live data only, blocks/transactions/addresses/search/confirmations, response headers;
+- web wallet/management stack: session token, RPC allow-list, Origin handling, static file serving;
+- tests, docs, release/deployment units, backups.
+
+## Network parameters (verified from `src/core/params.cpp`)
+
+| | Mainnet | Testnet | Regtest |
+|---|---|---|---|
+| Magic | `d6b3e8f7` | `b3d8eaf1` | `c1e5a9d2` |
+| P2P / RPC ports | 7333 / 7332 | 18333 / 18332 | 18544 / 18543 |
+| Address version | `0x46fb` (`B…`) | `0xf0` (`9…`) | `0xf0` (`9…`) |
+| Block spacing | 600 s | 60 s | 600 s |
+| Subsidy | 50 BOUND, halving 210,000 | 5 BOUND, halving 2,100,000 | 50 BOUND, halving 210,000¹ |
+| Difficulty | ASERT, every block, never below limit | daily retarget, max 4× | fixed |
+| Genesis hash | `be44789ea517f65d9c690a4690e45ac5189777ff1d34b1ced3d73c3c20674bad` | `019fd113f42b4265bd706686e723bb46282772e655334b9c024f5c960e7ae8d1` | `50c65d2c8b59bc4dd295e7afa6d42c52a138df9a3b02df467db4c4693d2e0456` |
+| Genesis time | 2026-11-16 10:24:21 UTC | 2026-11-01 00:00:00 UTC | 2026-11-01 00:00:00 UTC |
+| Coinbase maturity | 100 | 100 | 100 |
+| `minimum_chain_work` | 0 (open risk) | 0 | 0 |
+
+¹ Regtest deliberately uses mainnet's 210,000-block halving schedule. Verified against the built
+core library: 50 BOUND through height 209,999, 25 BOUND from 210,000, 12.5 BOUND from 420,000, and
+0 from the 64th halving. This affects regtest only; mainnet and testnet consensus are unchanged.
+The `Networks.RegtestNeverRetargets` expectation and the related comments/docs were updated to
+match this configuration.
+
+The three genesis blocks load and pass proof-of-work validation from a fresh data directory:
+
+```
+$ ./build-android/boundd --mainnet --datadir /tmp/opencode/bound-audit-main info
+network          mainnet
+tip              be44789ea517f65d9c690a4690e45ac5189777ff1d34b1ced3d73c3c20674bad ...
+difficulty       1.00 for the next block, adjusted every block (ASERT)
+```
+
+The same check passed for testnet and regtest. Chainstate metadata records the network and genesis,
+and `Chainstate::load()` refuses a data directory from another network or a replaced genesis.
+
+## Verified controls
+
+### Consensus
+
+- Every output and running total is bounded by `kMaxMoney`; fees are bounded by their inputs.
+- Duplicate inputs, coinbase maturity, signature validation, merkle root, proof of work and block
+  size are checked before a block is connected.
+- Mainnet uses ASERT with a two-day half-life and a difficulty-1 floor; the Bitcoin Cash test
+  vectors pass.
+- Mainnet's 50 BOUND / 210,000 schedule reproduces Bitcoin's 20,999,999.9769 BOUND supply.
+- No premine: the genesis output pays a key nobody can sign for and is excluded from the UTXO set.
+- Existing tests: `Networks.*`, `Consensus.*`, `Validation.*`, `Reorg.*`, `Asert.*`, `Genesis.*`,
+  `BoundHash.*`, `Transaction.*`, `Mempool.*` all pass.
+
+### Network isolation
+
+- Distinct magic, ports, address versions and genesis hashes per network.
+- Default data directories are `~/.bound/<network>`; `take_network()` rejects conflicting flags.
+- A chainstate from another network/genesis is refused instead of merged.
+- Address parsing uses the active network's version, so a mainnet address is invalid on testnet
+  and vice versa.
+- `Networks.EveryGenesisIsValid`, `Networks.ChosenOnTheCommandLine`,
+  `Networks.MainnetAddressesStartWithB` and the persistence tests pass.
+
+### Wallet and keys
+
+- One 32-byte seed derives every key; the seed is stored encrypted with Argon2id and
+  XChaCha20-Poly1305, bound to the network and wallet context.
+- Spending requires an unlocked wallet; `walletlock` forgets the seed.
+- `dumpseed` is available only over the loopback RPC and is not in the web server's allow-list.
+- Backups and the management database never store the RPC cookie or private keys.
+
+### RPC and web wallet
+
+- JSON-RPC listens on `127.0.0.1` only, authenticates with a random 32-byte cookie using
+  `sodium_memcmp`, and caps header/body sizes.
+- The web wallet labels every sensitive action, has a strict CSP, keeps the RPC cookie server-side,
+  and allow-lists methods (no `dumpseed`, `createwallet`, `restorewallet`, or raw signing).
+- **Fixed in this audit:** the web server now validates the `Host` header and requires the
+  `Origin` authority to match it. This closes a DNS-rebinding path where a malicious page could
+  read `/api/session` from `127.0.0.1` and call `sendtoaddress`.
+- **Fixed in this audit:** a non-loopback `--host` now requires `--allow-remote`, prints a warning,
+  and still rejects DNS-name Host headers. Remote use must sit behind an authenticated TLS proxy.
+- New tests: `web/tests/test_server_security.py` (6 tests).
+- **Fixed:** mining-management payout aggregates are summed in exact `Decimal` (no SQL
+  `CAST(amount AS REAL)`/`SUM` over the TEXT amount column, and amount sorting is by
+  `Decimal`), converted to float only at the existing 8dp-rounded API boundary.
+
+### Explorer
+
+- Every page is built from live node RPC answers; there is no sample or fabricated data.
+- Blocks, transactions, mempool, search by height/hash/txid/address, confirmations, spend state,
+  coinbase/maturity state and address deltas are rendered.
+- Address pages need `--index`; without it the page says so instead of showing incomplete history.
+- Pages carry CSP, `X-Content-Type-Options`, `Referrer-Policy`, and a responsive viewport/table
+  layout. Non-mainnet pages state that the coins have no value.
+
+### Exchange helper
+
+- `contrib/exchange/bound_exchange.py` is read-only: deposits, confirmations, reconciliation,
+  state de-duplication, reorg detection and a withdrawal *plan*. It never signs or broadcasts.
+- It enforces the expected network and only calls allow-listed RPC methods.
+- New tests: `contrib/exchange/test_bound_exchange.py` (8 tests).
+
+## Test results (12 December 2026)
+
+Build: Termux clang 21, Release, `BOUND_BUILD_TESTS=ON`, GoogleTest 1.16 built into
+`/tmp/opencode/gtest-install`.
+
+```
+$ ctest --test-dir build-android --output-on-failure -j 4
+429 tests run, 429 passed, 0 failed
+```
+
+`BoundHash.Speed` is intentionally disabled in this build. The storage tests need a writable
+temporary directory on Android:
+
+```
+$ mkdir -p /tmp/opencode/ctest-tmp
+$ TMPDIR=/tmp/opencode/ctest-tmp ctest --test-dir build-android -R 'LevelDbStore|FlatFileBlockStore|DiskPersistence|SetAsideReplacedChain'
+100% tests passed, 0 failed out of 12
+```
+
+Web and exchange tests:
+
+```
+$ python3 -m unittest discover -s web/tests -v
+Ran 25 tests ... OK
+$ python3 -m unittest discover -s contrib/exchange -v
+Ran 8 tests ... OK
+```
+
+`boundd`, `bound-cli`, `bound-explorer`, `bound-seeder`, `bound_tests` and `bound_fuzz` all build.
+The running regtest node and the production web server were not restarted or modified.
+
+### Release-build readiness (local evidence, 2026-12-13)
+
+Verified locally on this Termux host (clang 21.1.8, CMake 4.3.4, Ninja 1.13.2); **not** a
+release-host verification:
+
+- Fresh configure with the `linux-release` equivalent flags
+  (`-G Ninja -DCMAKE_BUILD_TYPE=Release -DBOUND_BUILD_TESTS=ON -DBOUND_GUI=OFF`, plus
+  `-DGTest_DIR=/tmp/opencode/gtest-install/lib/cmake/GTest` — Termux has no system GTest;
+  without it configure fails at `find_package(GTest)`) completes successfully.
+- ASan/UBSan (`-DBOUND_SANITIZE=address,undefined`) and TSan (`-DBOUND_SANITIZE=thread`)
+  configures also complete, with `-fsanitize=address,undefined` / `-fsanitize=thread`
+  present in `compile_commands.json`. Configure-level only: no sanitizer build was run here.
+- The existing `build-android` tree (Release, `BOUND_GUI=OFF`) builds `boundd`/`bound-cli`;
+  the full C++ suite passes there (427 passed, 1 documented disabled).
+- No workflow references any long-lived secret (`secrets.*` absent from
+  `.github/workflows/`): release attestations use Sigstore via OIDC (`id-token: write`
+  only on the publish job, `release.yml:157–160`); the draft release uses the automatic
+  `GITHUB_TOKEN`. Windows code signing remains uncertified (SmartScreen warning).
+
+Still **external/unverified** (must be run on the actual hosts before any release claim):
+
+- `linux-release` preset build+test on an Ubuntu 22.04 x86_64 / 24.04-arm host with the
+  workflow's dependency set (system packages for CI; vcpkg-built libsodium/leveldb via
+  `package-linux.sh` for the release tarballs, glibc floors 2.35/2.39).
+- Windows MSVC build+test and installer package (`cmake --preset msvc -DBOUND_GUI=ON`,
+  vcpkg from `VCPKG_INSTALLATION_ROOT`, Inno Setup 6 via Chocolatey in the release
+  workflow) — no MSVC/vcpkg toolchain exists on this host.
+- Sanitizer builds *run* under ASan/UBSan/TSan, and the libFuzzer job (45 s/target),
+  on CI runners (`ci.yml` sanitizers/threads/fuzz jobs) — configure-verified here only.
+
+GitHub Actions evidence for commit `e3549ec8a8e2303df42dd953b155207638d378c6` (tag
+`v1.1.0`), gathered 2026-12-13 via the public API and by downloading the published
+assets: CI run 43884001761 — Linux (GCC+Qt), ASan+UBSan, TSan, libFuzzer and Windows
+(MSVC+Qt) jobs all **success**. Release run 43884085121 (push of tag `v1.1.0`) — version
+check, Windows x64, Linux x86_64 and Linux aarch64 packages and publish all **success**;
+release `v1.1.0` is published with SHA256SUMS-verified assets
+(`bound-1.1.0-x86_64-linux-gnu.tar.gz` 5ea7ba8b…, `bound-1.1.0-aarch64-linux-gnu.tar.gz`
+8c72e2dc…, `bound-1.1.0-win64.zip` f416a8a5…, `bound-1.1.0-win64-setup.exe` e4352539… —
+all four digests match both the GitHub API asset digests and the shipped SHA256SUMS;
+tarball/zip contents list the expected binaries, licenses and systemd units;
+x86_64/aarch64 ELF machines verified 62/183). **Scope limit:** this evidence covers the
+committed `e3549ec` tree only. The current working tree carries extensive uncommitted
+changes (all Phase 5/6 and readiness work), so a fresh dispatch on today's code is still
+outstanding and **blocked**: this environment has no GitHub authentication (`gh auth
+status`: not logged in; no `GH_TOKEN`), and a *clean-tag* candidate additionally requires
+the owner's explicit approval to commit the current tree and create/push a tag — neither
+was done here. Manual unblock: `gh auth login`, commit the intended release candidate,
+dispatch `Release` as a dry run (`workflow_dispatch`, nothing published) for package
+evidence, then tag only on approval.
+
+## Mainnet launch checklist
+
+Run these against the real mainnet data directory and record the output. Do not mark an item done
+because the code exists; mark it done when the check was run.
+
+- [ ] **Build from a clean tag.** `cmake --preset linux-release -DBOUND_BUILD_TESTS=ON`, build, and
+      run `ctest` with no failures on the release host.
+- [x] **Genesis self-check.** `boundd --mainnet genesis` re-mines mainnet's genesis in memory
+      only (no datadir/wallet/network I/O) and prints the same hash. Run 2026-12-13 against
+      `build-android/boundd` (version 1.1.0, commit `e3549ec8a8e2-dirty`,
+      SHA-256 `a2d45e88…3afed`): found in 29 s on 8 threads, nonce 651748, time 1794824661,
+      bits `0x1e03ffff`; printed hash
+      `be44789ea517f65d9c690a4690e45ac5189777ff1d34b1ced3d73c3c20674bad` matches the pinned
+      `p.genesis_hash` in `src/core/params.cpp` byte-for-byte. Sandbox datadir stayed empty
+      and `wallet2/` was untouched.
+- [ ] **Fresh mainnet sync.** Start `boundd --mainnet node` on an empty data directory, let it sync
+      to the network tip, and record height, tip hash, chain work and peer count.
+- [ ] **Set `minimum_chain_work`.** After the sync, raise mainnet's value to a recent chain-work
+      snapshot (and testnet's after its chain grows) so a low-work header flood can't make a fresh
+      node store a fake chain. This is a node policy change, not a consensus change; ship it in a
+      release with tests.
+- [ ] **Two independent mainnet nodes agree.** Sync a second node on a different provider and
+      compare tip hash, height and chain work.
+- [ ] **DNS seeds.** `getent ahostsv4 seed.bound.sarl seed2.bound.sarl` returns the intended
+      always-on nodes, and the seeders answer from outside the hosting network.
+- [ ] **Explorer against mainnet.** Run `boundd --mainnet node --index` and
+      `bound-explorer --mainnet --public`; check `/`, `/block/<height>`, `/tx/<txid>`,
+      `/address/<address>`, `/mempool`, `/search`, `/health`.
+- [ ] **RPC is not public.** From another host, `nc -vz <server> 7332` fails; only 7333 is open.
+- [ ] **Web wallet is not public.** It listens on `127.0.0.1`; if remote access is required, it is
+      behind an authenticated TLS reverse proxy and the port is firewalled.
+- [ ] **Exchange dry run.** Run the new helper against mainnet with `status`, `reconcile`, and
+      `deposits --min-confirmations 6`; confirm the state file is mode `0600`.
+- [ ] **Withdrawal drill.** On regtest, plan and send a small withdrawal, confirm it, then verify
+      `gettransaction`, `listunspent`, and the change output. Repeat with the node wallet locked to
+      prove it refuses.
+- [ ] **Reorg drill.** On regtest, create a competing branch and confirm the explorer/helper marks
+      the orphaned deposit as `reorg_or_unconfirmed`.
+- [ ] **Backups.** Verify a wallet seed backup restores on a second machine, and the chain can be
+      re-synced from peers if the data directory is lost.
+- [ ] **Incident runbook.** Drafted at [incident-runbook.md](incident-runbook.md) (triage,
+      release-key custody/rotation, DNS-seed and malicious-peer response, node compromise
+      and safe shutdown, mining-stop, wallet backup/restore, exchange withdrawal pause and
+      reconciliation, evidence and communications), with every owner-specific value marked
+      `[OWNER TO COMPLETE]`. Remaining before it can be relied on: fill those fields (key
+      holders, custodians, contacts, escalation targets) and drill it in a game-day.
+
+## Remaining risks
+
+1. **No real mainnet chain has been validated in this environment.** The genesis and consensus
+   tests pass, but a live mainnet sync, a second independent node, and a chain-work snapshot are
+   still required.
+2. **`minimum_chain_work` is 0 on mainnet and testnet.** Headers presync limits memory, but it is
+   not a substitute for a real minimum. Raise it after the chain has work.
+3. **No checkpoint or assume-valid mechanism.** A fresh node trusts the most-work chain it sees.
+   This is normal for a young chain but worth documenting for exchanges.
+4. **Seed diversity is thin.** Both seed names currently resolve to the same two static addresses;
+   add independent operators/regions.
+5. **Exchange withdrawals use the node's hot wallet.** There is no raw-transaction/cold-storage RPC
+   in this interface. An exchange must either isolate the hot wallet or add an offline signer; the
+   helper deliberately never broadcasts.
+6. **The web wallet is a spending interface.** It must stay on loopback. The new Host/Origin checks
+   close DNS rebinding, but they do not make plain HTTP safe over a network.
+7. **Cookie and data-directory permissions.** Fixed in code: a newly created data directory is
+   `0700` and the RPC cookie is created `0600` (POSIX `open` mode + `fchmod`) regardless of the
+   process umask (`create_private_datadir` in `src/app/datadir.h`, `CookieFile` in
+   `src/node/node.cpp`; unit tests `DataDir.*`, verified live under `umask 0000`). A pre-existing
+   data directory deliberately keeps its operator-set permissions; tighten those by hand when
+   provisioning, and keep service units' `UMask=0077` as defence in depth.
+8. **Test coverage is Linux/Termux, not the release hosts.** Run the same suite on the exact release
+   binaries and on Windows before publishing.
+
+## Exact verification commands
+
+```sh
+# Build (Linux/Termux; adjust the preset/compiler for the release host)
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBOUND_BUILD_TESTS=ON -DBOUND_GUI=OFF
+cmake --build build -j 4
+ctest --test-dir build --output-on-failure -j 4
+
+# Genesis and network separation (fresh temporary directories; no wallet data touched)
+for n in mainnet testnet regtest; do
+  ./build/boundd --$n --datadir /tmp/bound-audit-$n info
+done
+
+# Web and exchange tests (no real cookie or wallet needed)
+python3 -m unittest discover -s web/tests -v
+python3 -m unittest discover -s contrib/exchange -v
+
+# Read-only mainnet reconciliation (node must run with --index)
+python3 contrib/exchange/bound_exchange.py --network mainnet status
+python3 contrib/exchange/bound_exchange.py --network mainnet reconcile --address <address>
+python3 contrib/exchange/bound_exchange.py --network mainnet deposits \
+  --address <address> --min-confirmations 6 --state /var/lib/exchange/bound-state.json
+```
+
+Do not run the [launch-day](launch-day.md) steps, move real funds, or publish a "mainnet ready"
+claim until every checklist item above has been run and recorded.

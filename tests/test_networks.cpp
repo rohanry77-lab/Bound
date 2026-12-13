@@ -10,6 +10,8 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
 #include <set>
 #include <string>
 #include <string_view>
@@ -126,11 +128,18 @@ TEST(Networks, MainnetAddressesStartWithB) {
     EXPECT_EQ(decode_address(encode_address(low, main.address_version), AddressVersion(0x46)), std::nullopt);
 }
 
-// Regtest: any CPU finds a block at once, the difficulty never moves, and halvings come early.
+// Regtest: any CPU finds a block at once and the difficulty never moves. Its subsidy follows
+// mainnet's 210,000-block halving schedule, so regtest exercises the same halvings as mainnet.
 TEST(Networks, RegtestNeverRetargets) {
     const ConsensusParams& p = regtest_params();
     EXPECT_TRUE(p.pow_no_retargeting);
-    EXPECT_EQ(block_subsidy(150, p), 25 * kCoin);
+    EXPECT_EQ(p.halving_interval, 210'000);
+    EXPECT_EQ(block_subsidy(150, p), 50 * kCoin);        // no early halving at the old 150
+    EXPECT_EQ(block_subsidy(209'999, p), 50 * kCoin);
+    EXPECT_EQ(block_subsidy(210'000, p), 25 * kCoin);
+    EXPECT_EQ(block_subsidy(419'999, p), 25 * kCoin);
+    EXPECT_EQ(block_subsidy(420'000, p), 25 * kCoin / 2);
+    EXPECT_EQ(block_subsidy(64 * 210'000, p), 0);
     Chainstate chain(p);
     const PublicKey miner = test_key("miner").public_key();
     for (int i = 0; i < 5; ++i) {
@@ -171,3 +180,69 @@ TEST(Networks, ChosenOnTheCommandLine) {
     }
     EXPECT_NE(default_datadir(Network::Mainnet), default_datadir(Network::Testnet));
 }
+
+#ifndef _WIN32
+namespace {
+
+std::filesystem::perms permission_bits(const std::filesystem::path& path) {
+    return std::filesystem::status(path).permissions() &
+           (std::filesystem::perms::owner_all | std::filesystem::perms::group_all |
+            std::filesystem::perms::others_all);
+}
+
+std::filesystem::path datadir_test_base() {
+    const std::filesystem::path base =
+        std::filesystem::temp_directory_path() / "bound-datadir-perm-test";
+    std::error_code ignored;
+    std::filesystem::remove_all(base, ignored);
+    return base;
+}
+
+}  // namespace
+
+// Readiness risk 7: cookie and data-directory permissions must not depend on the
+// process umask.  A newly created data directory is owner-only; a pre-existing one
+// keeps whatever permissions its operator set.
+TEST(DataDir, NewDataDirIsOwnerOnly) {
+    const std::filesystem::path base = datadir_test_base();
+    const std::filesystem::path datadir = base / "regtest";
+    create_private_datadir(datadir);
+    EXPECT_TRUE(std::filesystem::is_directory(datadir));
+    EXPECT_EQ(permission_bits(datadir), std::filesystem::perms::owner_all);
+    std::error_code ignored;
+    std::filesystem::remove_all(base, ignored);
+}
+
+TEST(DataDir, ExistingDataDirPermissionsLeftAlone) {
+    const std::filesystem::path base = datadir_test_base();
+    const std::filesystem::path datadir = base / "shared";
+    std::filesystem::create_directories(datadir);
+    const auto mode_0755 = std::filesystem::perms::owner_all | std::filesystem::perms::group_read |
+                           std::filesystem::perms::group_exec | std::filesystem::perms::others_read |
+                           std::filesystem::perms::others_exec;
+    std::filesystem::permissions(datadir, mode_0755, std::filesystem::perm_options::replace);
+    create_private_datadir(datadir);
+    EXPECT_EQ(permission_bits(datadir), mode_0755);
+    std::error_code ignored;
+    std::filesystem::remove_all(base, ignored);
+}
+
+TEST(DataDir, RestrictToOwnerTightensFile) {
+    const std::filesystem::path base = datadir_test_base();
+    std::filesystem::create_directories(base);
+    const std::filesystem::path secret = base / ".cookie";
+    {
+        std::ofstream out(secret);
+        out << "__cookie__:deadbeef";
+    }
+    std::filesystem::permissions(secret,
+                                 std::filesystem::perms::owner_read | std::filesystem::perms::owner_write |
+                                     std::filesystem::perms::group_read | std::filesystem::perms::others_read,
+                                 std::filesystem::perm_options::replace);
+    restrict_to_owner(secret);
+    EXPECT_EQ(permission_bits(secret),
+              std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+    std::error_code ignored;
+    std::filesystem::remove_all(base, ignored);
+}
+#endif  // !_WIN32

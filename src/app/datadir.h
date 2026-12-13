@@ -43,6 +43,37 @@ inline std::filesystem::path default_datadir(Network network = kDefaultNetwork) 
 
 inline std::filesystem::path cookie_path(const std::filesystem::path& datadir) { return datadir / ".cookie"; }
 
+// The data directory holds the wallet and the RPC cookie, so a newly created one is
+// owner-only (0700) regardless of the process umask, and secret files in it are tightened
+// to owner read/write (0600).  A pre-existing data directory keeps the permissions its
+// operator set: tightening it could break a deliberate multi-user setup (e.g. an explorer
+// running as another local user), so create_private_datadir only restricts a directory it
+// actually created.  On Windows both are no-ops (profile ACLs are the boundary there).
+inline void restrict_to_owner(const std::filesystem::path& path) {
+#ifndef _WIN32
+    std::error_code ignored;
+    std::filesystem::permissions(
+        path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+        std::filesystem::perm_options::replace, ignored);
+#else
+    (void)path;
+#endif
+}
+
+inline void create_private_datadir(const std::filesystem::path& datadir) {
+    std::error_code ec;
+    const bool existed = std::filesystem::exists(datadir, ec);
+    std::filesystem::create_directories(datadir, ec);
+    if (ec) throw std::runtime_error("can't create data directory " + datadir.string() + ": " + ec.message());
+    if (!existed) {
+#ifndef _WIN32
+        std::error_code ignored;
+        std::filesystem::permissions(datadir, std::filesystem::perms::owner_all,
+                                     std::filesystem::perm_options::replace, ignored);
+#endif
+    }
+}
+
 // Milestone 10: takes --mainnet, --testnet and --regtest out of `args` (among the first `scan` of
 // them; all by default) and returns that network, or kDefaultNetwork if none is there. Throws
 // std::invalid_argument if two different ones are given.

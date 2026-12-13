@@ -29,6 +29,12 @@
 #include <system_error>
 #include <utility>
 
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 namespace bound {
 
 namespace {
@@ -81,9 +87,33 @@ BanMan load_bans(const std::filesystem::path& file, const NodeLog& log) {
 class CookieFile {
 public:
     CookieFile(std::filesystem::path path, const std::string& cookie) : path_(std::move(path)) {
+#ifndef _WIN32
+        // 0600 from creation (not a later chmod): under a permissive umask a
+        // default-created file would briefly be world/group-readable, and a
+        // pre-existing file keeps its old mode across truncating rewrites,
+        // so fchmod the descriptor as well as passing the mode to open.
+        const int fd = ::open(path_.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (fd < 0) throw std::runtime_error("can't write " + path_.string());
+        ::fchmod(fd, 0600);
+        const char* data = cookie.data();
+        std::size_t left = cookie.size();
+        bool ok = true;
+        while (left > 0) {
+            const ssize_t written = ::write(fd, data, left);
+            if (written <= 0) {
+                ok = false;
+                break;
+            }
+            data += written;
+            left -= static_cast<std::size_t>(written);
+        }
+        if (::close(fd) != 0) ok = false;
+        if (!ok) throw std::runtime_error("can't write " + path_.string());
+#else
         std::ofstream out(path_, std::ios::binary | std::ios::trunc);
         out << cookie;
         if (!out) throw std::runtime_error("can't write " + path_.string());
+#endif
     }
     ~CookieFile() {
         std::error_code ignored;
@@ -198,7 +228,7 @@ void run_node(const std::filesystem::path& datadir, const NodeOptions& options, 
         if (!mining.payee) throw std::invalid_argument("not a " + std::string(p.network_name) + " address: " + *options.mine);
     }
 
-    std::filesystem::create_directories(datadir);
+    create_private_datadir(datadir);
     if (const std::optional<std::filesystem::path> old = set_aside_replaced_chain(datadir, p)) {
         log_line(std::format("the {} chain here began at a genesis block this version replaced (the testnet started over "
                              "with BoundHash, or mainnet launched): it and its wallet are kept in {}, and a new chain starts",
