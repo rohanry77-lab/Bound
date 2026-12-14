@@ -325,12 +325,16 @@ build evidence from the exact HEAD commit follows in "Clean-build evidence" belo
   `[OWNER TO COMPLETE]`: 24/7 escalation contacts, code-signing holder, DNS registrar
   holder, seed/explorer host operators, exchange withdrawal approvers, off-site backup
   locations/retention, and escalation time targets. Nothing was invented.
-- **Regtest restart — NOT DONE (awaiting explicit confirmation).** The running node
-  (PID 3481, `build-android/boundd --regtest --datadir wallet2 … --rpcport 18545
-  --nolisten`) predates the storage-hardening commit: the binary file has since been
-  replaced, but the process still runs the old code in memory, and the web (8765) and
-  Control Center (8766) processes depend on it. A safe, reversible procedure is prepared
-  in "Regtest restart procedure" below; it was **not** executed.
+- **Regtest restart — PASS (executed 2026-12-14 with explicit owner confirmation).** The
+  running node (old PID 3481, `build-android/boundd --regtest --datadir wallet2 …
+  --rpcport 18545 --nolisten`) predated the storage-hardening commit. It was stopped
+  gracefully (Control Center → web wallet → boundd), then restarted with identical
+  arguments on the current binary: new PID 15997, height 210744, tip
+  `7da79d0b…e59fa`, wallet intact (89,461 transactions), `blocks/.lock` created as expected.
+  Web wallet (new PID 16083, 8765) and Control Center (new PID 16108, 8766) restarted with
+  their original arguments; both answer HTTP 200 and the node RPC answers instantly —
+  the pre-restart unresponsiveness is gone. No data was migrated or lost. Procedure as
+  prepared below.
 
 ### Clean-build evidence (2026-12-14, exact commit `76c90cb`)
 
@@ -359,7 +363,7 @@ Termux host — **local packages, not official release assets** (the official v1
   decision: the workflow (`package-linux.sh`, vcpkg triplets) must run on CI or a release
   host after the owner approves the tag (commands below).
 
-### Regtest restart procedure (prepared, NOT executed — needs explicit confirmation)
+### Regtest restart procedure (executed 2026-12-14 with explicit owner confirmation)
 
 Current state: old-binary `boundd` (regtest, `wallet2`, RPC 18545, `--nolisten`) plus web
 wallet (8765) and Control Center (8766) on top of it; all three were unresponsive at HTTP/RPC
