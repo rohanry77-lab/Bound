@@ -1,0 +1,62 @@
+# BOUND — GitLab CI: Linux build/tests, ASan+UBSan, libFuzzer.
+# Mirrors .github/workflows/ci.yml (linux / sanitizers / fuzz).
+# TSan and Windows are deliberately omitted pending runner confirmation.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+default:
+  image: ubuntu:24.04
+
+variables:
+  DEBIAN_FRONTEND: noninteractive
+  LINUX_PACKAGES: >-
+    build-essential cmake ninja-build pkg-config libsodium-dev libleveldb-dev
+    libsnappy-dev nlohmann-json3-dev libgtest-dev
+
+stages: [test]
+
+linux:
+  stage: test
+  timeout: 30m
+  # tags: [<confirmed-linux-runner-tag>]   # add if your runners require one
+  script:
+    - apt-get update
+    - apt-get install -y $LINUX_PACKAGES qt6-base-dev qt6-qpa-plugins
+    - cmake --preset linux -DBOUND_BUILD_TESTS=ON
+    - cmake --build --preset linux-debug
+    - ctest --preset linux-debug
+
+sanitizers:
+  stage: test
+  timeout: 40m
+  script:
+    - apt-get update
+    - apt-get install -y $LINUX_PACKAGES
+    - cmake -S . -B build/asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBOUND_GUI=OFF -DBOUND_BUILD_TESTS=ON -DBOUND_SANITIZE=address,undefined
+    - cmake --build build/asan
+    - ctest --test-dir build/asan --output-on-failure
+
+fuzz:
+  stage: test
+  timeout: 45m
+  script:
+    - apt-get update
+    - apt-get install -y $LINUX_PACKAGES clang libclang-rt-18-dev
+    - CC=clang CXX=clang++ cmake -S . -B build/fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBOUND_GUI=OFF -DBOUND_FUZZ=libfuzzer -DBOUND_SANITIZE=address,undefined
+    - cmake --build build/fuzz --target bound_fuzz
+    - |
+      set -o pipefail
+      cd build/fuzz
+      mkdir -p findings
+      for target in $(FUZZ=list ./bound_fuzz); do
+        mkdir -p corpus/$target
+        FUZZ=$target FUZZ_WRITE_SEEDS=corpus/$target ./bound_fuzz
+        echo "=== $target ==="
+        FUZZ=$target ./bound_fuzz corpus/$target -max_total_time=45 -timeout=10 -rss_limit_mb=2048 -artifact_prefix=findings/$target- 2>&1 | tail -5
+      done
+  artifacts:
+    when: on_failure
+    paths: [build/fuzz/findings/]
+    expire_in: 1 week
