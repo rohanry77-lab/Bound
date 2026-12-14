@@ -332,6 +332,33 @@ build evidence from the exact HEAD commit follows in "Clean-build evidence" belo
   Control Center (8766) processes depend on it. A safe, reversible procedure is prepared
   in "Regtest restart procedure" below; it was **not** executed.
 
+### Clean-build evidence (2026-12-14, exact commit `76c90cb`)
+
+Built from a `git archive` of commit `76c90cb` (no `.git`, no working-tree extras) on this
+Termux host — **local packages, not official release assets** (the official v1.1.0 assets for
+`e3549ec` were verified 2026-12-13 above; a new tag needs owner approval):
+
+- **Linux aarch64:** default configure (`-DBOUND_GUI=OFF`, tests OFF) + full build succeeds.
+  `boundd` is ELF64, machine 183 (aarch64). Packaged locally as
+  `bound-1.1.0-aarch64-linux-local.tar.gz`,
+  SHA-256 `fc6540580b55e1320f7488861148ef2db6e0b866c5156f474db88629530bfa2b`
+  (binaries + LICENSE + README; contents listed and verified).
+- **Windows x86-64 core (MinGW-w64 cross-build):** full build succeeds; `boundd.exe` is PE
+  machine `0x8664` (x86-64). Packaged locally as
+  `bound-1.1.0-win64-mingw-core-local.zip`,
+  SHA-256 `150e859ad0415cd8cc729896309e48818d4581f7b969df7e236480af35459afb`
+  (4 core `.exe` + LICENSE; contents listed and verified). Note: no `bound-qt` GUI.
+- **Official Windows installer / MSVC+Qt GUI — BLOCKED:** no genuine Windows host exists in
+  this environment. Preparing it needs: a Windows 10/11 x64 machine or CI runner with MSVC,
+  Inno Setup 6 and vcpkg (`VCPKG_INSTALLATION_ROOT`), then
+  `cmake --preset msvc -DBOUND_GUI=ON -DBOUND_BUILD_TESTS=ON`, build, `ctest`, and
+  `contrib/release/package-windows.ps1 -RequireInstaller`. The MinGW core build above proves
+  the core code compiles for win64; it is **not** a substitute for the Inno Setup installer
+  or the Qt wallet.
+- **Official Linux x86_64/aarch64 release tarballs — BLOCKED** on the same tagging/push
+  decision: the workflow (`package-linux.sh`, vcpkg triplets) must run on CI or a release
+  host after the owner approves the tag (commands below).
+
 ### Regtest restart procedure (prepared, NOT executed — needs explicit confirmation)
 
 Current state: old-binary `boundd` (regtest, `wallet2`, RPC 18545, `--nolisten`) plus web
@@ -386,11 +413,17 @@ no credential helper, push dry-run fails on credentials). Owner steps:
     gh run watch <run-id>              # record run ids for both
     gh run download <release-run-id> -D artifacts   # verify SHA256SUMS + digests after download
 
-Pushing commits `8f95736..ccabe3b` (or a fresh candidate commit) is a prerequisite for
-dispatching current code; the four pre-existing modified files excluded from those
-commits (`CMakeLists.txt`, `src/core/params.cpp`, `README.md`, `docs/milestone-10.md`)
-need an explicit owner include/exclude decision first. Tagging/publishing remain
-separate approvals.
+Pushing the local commits `8f95736..76c90cb` (7 commits ahead of `origin/main` at
+`e3549ec`, as of 2026-12-14) is a prerequisite for dispatching current code. Exact owner
+commands (nothing here was executed; no credentials exist in this environment):
+
+    git push origin main                       # fast-forward only, never force
+    gh workflow run ci.yml --ref main          # full CI on the pushed code
+    gh workflow run release.yml --ref main     # dry run: packages only, publishes nothing
+    # only after CI/release-run evidence is reviewed and approved:
+    git tag v1.1.1 && git push origin v1.1.1   # example version; owner decides
+
+Tagging/publishing remain separate approvals.
 
 **Two-node mainnet sync + chainwork snapshot (owner/hosts).** On two genuinely
 independent machines/providers, each with its own empty datadir:
@@ -458,7 +491,9 @@ those clear; see the launch checklist below.
 Run these against the real mainnet data directory and record the output. Do not mark an item done
 because the code exists; mark it done when the check was run.
 
-- [ ] **Build from a clean tag.** `cmake --preset linux-release -DBOUND_BUILD_TESTS=ON`, build, and
+- [ ] **Build from a clean tag.** (Local clean-commit builds done 2026-12-14 — see "Clean-build
+      evidence" above; the release-host/tag build itself is still outstanding.)
+      `cmake --preset linux-release -DBOUND_BUILD_TESTS=ON`, build, and
       run `ctest` with no failures on the release host.
 - [x] **Genesis self-check.** `boundd --mainnet genesis` re-mines mainnet's genesis in memory
       only (no datadir/wallet/network I/O) and prints the same hash. Run 2026-12-13 against
