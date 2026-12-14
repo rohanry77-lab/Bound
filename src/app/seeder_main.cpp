@@ -1,11 +1,14 @@
 // bound-seeder: a DNS seed for a BOUND network (the job of Bitcoin's DNS seeders); the default
 // network (kDefaultNetwork) unless --mainnet, --testnet or --regtest says otherwise. One per
-// machine: it answers DNS on port 53, which only one program can hold.
-//   bound-seeder [--mainnet | --testnet | --regtest] --host <name> --ns <name> [--mbox <name>] [--dnsport <port>] [--dnsaddr <ip>]
+// machine: it answers DNS on port 53, which only one program can hold. --host (and --ns, and
+// --mbox) may be repeated to serve several seed names from this one machine, each --ns/--mbox
+// pairing with the --host at the same position (a single --ns is shared by all its hosts).
+//   bound-seeder [--mainnet | --testnet | --regtest] --host <name>... --ns <name>... [--mbox <name>...] [--dnsport <port>] [--dnsaddr <ip>]
 //                [--node <host[:port]>]... [--datadir <dir>] [--probes <n>] [--allowprivate] [--quiet]
 // It crawls the network, starting from the --node addresses (and whatever it remembered in
-// <datadir>/seeder.dat), and answers DNS queries for --host with the addresses of nodes that are
-// up. --ns is this machine's own name, as the parent zone delegates to it:
+// <datadir>/seeder.dat), and answers DNS queries for each --host with the addresses of nodes
+// that are up, so every seed name resolves from every seeder. --ns is this machine's own name,
+// as the parent zone delegates to it:
 //   seed.example.org.  NS  ns.example.org.
 //   ns.example.org.    A   <this machine's IP>
 // DNS is port 53, which takes root or CAP_NET_BIND_SERVICE on Linux (see contrib/systemd).
@@ -47,13 +50,16 @@ void on_signal(int) { g_stop = true; }
 void log_line(const std::string& text) { std::cout << format_utc(unix_now()) << " " << text << "\n" << std::flush; }
 
 int usage() {
-    std::cerr << "usage: bound-seeder [--mainnet | --testnet | --regtest] --host <name> --ns <name> [--mbox <name>]\n"
+    std::cerr << "usage: bound-seeder [--mainnet | --testnet | --regtest] --host <name>... --ns <name>... [--mbox <name>...]\n"
                  "                    [--dnsport <port>] [--dnsaddr <ip>]\n"
                  "                    [--node <host[:port]>]... [--datadir <dir>] [--probes <n>] [--allowprivate]\n"
                  "                    [--quiet]\n"
-                 "  --host     the seed's name, the one nodes look up: seed.example.org\n"
-                 "  --ns       this machine's name, which the parent zone delegates the seed's name to\n"
-                 "  --mbox     the operator's mailbox, DNS style (hostmaster.example.org); default hostmaster.<host>\n"
+                 "  --host     a seed's name, the one nodes look up: seed.example.org; repeatable, one host at a\n"
+                 "             time, to serve several seed names from this machine\n"
+                 "  --ns       this machine's name for a seed, which the parent zone delegates that seed's name to;\n"
+                 "             repeatable, pairing with the --host at the same position, or give one for all hosts\n"
+                 "  --mbox     the operator's mailbox, DNS style (hostmaster.example.org), pairing like --ns;\n"
+                 "             default hostmaster.<host> for each host\n"
                  "  --dnsport  53 unless said otherwise; --dnsaddr binds one address instead of all\n"
                  "  --node     a node to start crawling from (the network's port unless one is given); the\n"
                  "             node on this machine, 127.0.0.1, works too, though only public addresses\n"
@@ -97,9 +103,9 @@ int main(int argc, char** argv) {
         std::vector<std::string_view> args(argv + 1, argv + argc);
         const Network network = take_network(args);  // milestone 10
         const ConsensusParams& params = params_for(network);
-        std::optional<std::string> host;
-        std::optional<std::string> ns;
-        std::optional<std::string> mbox;
+        std::vector<std::string> hosts;
+        std::vector<std::string> nameservers;
+        std::vector<std::string> mboxes;
         std::uint16_t dns_port = 53;
         std::optional<NetAddress> dns_address;
         std::vector<std::string> nodes;
@@ -111,11 +117,11 @@ int main(int argc, char** argv) {
         for (std::size_t i = 0; i < args.size(); ++i) {
             const bool has_value = i + 1 < args.size();
             if (args[i] == "--host" && has_value) {
-                host = dns_name(args[++i], "--host");
+                hosts.push_back(dns_name(args[++i], "--host"));
             } else if (args[i] == "--ns" && has_value) {
-                ns = dns_name(args[++i], "--ns");
+                nameservers.push_back(dns_name(args[++i], "--ns"));
             } else if (args[i] == "--mbox" && has_value) {
-                mbox = dns_name(args[++i], "--mbox");
+                mboxes.push_back(dns_name(args[++i], "--mbox"));
             } else if (args[i] == "--dnsport" && has_value) {
                 dns_port = parse_port(args[++i]);
             } else if (args[i] == "--dnsaddr" && has_value) {
@@ -136,7 +142,15 @@ int main(int argc, char** argv) {
                 return usage();
             }
         }
-        if (!host || !ns) return usage();
+        if (hosts.empty() || nameservers.empty()) return usage();
+        // One --ns (and at most one --mbox) may be shared by every host; otherwise they pair by position.
+        if (!(nameservers.size() == 1 || nameservers.size() == hosts.size())) return usage();
+        if (!(mboxes.empty() || mboxes.size() == 1 || mboxes.size() == hosts.size())) return usage();
+        for (std::size_t i = 0; i < hosts.size(); ++i) {
+            for (std::size_t j = 0; j < i; ++j) {
+                if (hosts[i] == hosts[j]) throw std::invalid_argument("duplicate --host " + hosts[i]);
+            }
+        }
 
         std::filesystem::create_directories(datadir);
         const std::filesystem::path state_file = datadir / "seeder.dat";
@@ -158,18 +172,24 @@ int main(int argc, char** argv) {
         }
         if (crawler.size() == 0) throw std::runtime_error("no addresses to start from: give one or more --node");
 
-        DnsZone zone;
-        zone.host = *host;
-        zone.nameserver = *ns;
-        zone.mailbox = mbox ? *mbox : "hostmaster." + *host;
-        zone.serial = static_cast<std::uint32_t>(started);
-        DnsServer dns(UdpSocket::bind(dns_port, dns_address), zone, [&] { return crawler.good(unix_now()); },
+        std::vector<DnsZone> zones;
+        for (std::size_t i = 0; i < hosts.size(); ++i) {
+            DnsZone zone;
+            zone.host = hosts[i];
+            zone.nameserver = nameservers.size() == 1 ? nameservers.front() : nameservers[i];
+            zone.mailbox = mboxes.empty() ? "hostmaster." + hosts[i] : (mboxes.size() == 1 ? mboxes.front() : mboxes[i]);
+            zone.serial = static_cast<std::uint32_t>(started);
+            zones.push_back(zone);
+        }
+        DnsServer dns(UdpSocket::bind(dns_port, dns_address), zones, [&] { return crawler.good(unix_now()); },
                       std::uint64_t{rd()} << 32 | rd());
 
         std::signal(SIGINT, on_signal);
         std::signal(SIGTERM, on_signal);
-        log_line(std::format("BOUND seeder for {} (name server {}) on UDP port {}; {} addresses to start from", zone.host,
-                             zone.nameserver, dns.port(), crawler.size()));
+        for (const DnsZone& zone : zones) {
+            log_line(std::format("BOUND seeder for {} (name server {}) on UDP port {}; {} addresses to start from", zone.host,
+                                 zone.nameserver, dns.port(), crawler.size()));
+        }
         std::int64_t last_report = started;
         std::int64_t last_save = started;
         while (!g_stop) {

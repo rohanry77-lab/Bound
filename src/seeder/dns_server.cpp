@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <ranges>
 #include <utility>
 
 namespace bound {
@@ -16,7 +17,10 @@ constexpr int kMaxPacketsPerPass = 512;          // so a flood can't hold the lo
 }  // namespace
 
 DnsServer::DnsServer(UdpSocket socket, DnsZone zone, Addresses addresses, std::uint64_t seed)
-    : socket_(std::move(socket)), zone_(std::move(zone)), addresses_(std::move(addresses)), rng_(seed) {}
+    : DnsServer(std::move(socket), std::vector<DnsZone>{std::move(zone)}, std::move(addresses), seed) {}
+
+DnsServer::DnsServer(UdpSocket socket, std::vector<DnsZone> zones, Addresses addresses, std::uint64_t seed)
+    : socket_(std::move(socket)), zones_(std::move(zones)), addresses_(std::move(addresses)), rng_(seed) {}
 
 void DnsServer::add_poll_items(std::vector<PollItem>& items) { items.push_back({socket_.handle(), true, false}); }
 
@@ -59,8 +63,10 @@ void DnsServer::handle_poll(std::span<const PollItem> items, std::int64_t now) {
             cached_at_ = now;
         }
         std::shuffle(cached_.begin(), cached_.end(), rng_);  // a different sample each time
-        const Bytes reply = build_dns_reply(*query, zone_, cached_);
-        const bool ours = query->name == zone_.host || query->name.ends_with("." + zone_.host);
+        const Bytes reply = build_dns_reply(*query, std::span<const DnsZone>(zones_), cached_);
+        const bool ours = std::ranges::any_of(zones_, [&](const DnsZone& z) {
+            return query->name == z.host || query->name.ends_with("." + z.host);
+        });
         ++(ours ? stats_.queries : stats_.refused);
         socket_.send(reply, from);
     }

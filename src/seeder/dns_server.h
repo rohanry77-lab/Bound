@@ -28,6 +28,10 @@ public:
 
     // `addresses` is asked at most every 10 seconds. The socket must be bound already.
     DnsServer(UdpSocket socket, DnsZone zone, Addresses addresses, std::uint64_t seed);
+    // Several seed names at once: both names resolve from this one host (see build_dns_reply).
+    DnsServer(UdpSocket socket, std::vector<DnsZone> zones, Addresses addresses, std::uint64_t seed);
+
+    const std::vector<DnsZone>& zones() const { return zones_; }
 
     std::uint16_t port() const { return socket_.local_port(); }
     void add_poll_items(std::vector<PollItem>& items) override;
@@ -35,7 +39,7 @@ public:
 
     struct Stats {
         std::uint64_t queries = 0;  // well-formed queries answered
-        std::uint64_t refused = 0;  // for names outside the zone
+        std::uint64_t refused = 0;  // for names outside every zone served
         std::uint64_t dropped = 0;  // over the rate limit, or unparseable
     };
     const Stats& stats() const { return stats_; }
@@ -44,7 +48,7 @@ private:
     bool allow(const NetAddress& from, std::int64_t now);
 
     UdpSocket socket_;
-    DnsZone zone_;
+    std::vector<DnsZone> zones_;
     Addresses addresses_;
     std::mt19937_64 rng_;
     std::vector<NetAddress> cached_;

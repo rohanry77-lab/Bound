@@ -226,4 +226,15 @@ Bytes build_dns_reply(const DnsQuery& q, const DnsZone& zone, std::span<const Ne
     return out;
 }
 
+Bytes build_dns_reply(const DnsQuery& q, std::span<const DnsZone> zones, std::span<const NetAddress> addresses) {
+    if (zones.empty()) return build_dns_error(q.id, dns::kRefused);  // no zones configured: answer nobody
+    for (const DnsZone& zone : zones) {
+        if (q.name == zone.host) return build_dns_reply(q, zone, addresses);
+    }
+    for (const DnsZone& zone : zones) {
+        if (q.name.size() > zone.host.size() && q.name.ends_with("." + zone.host)) return build_dns_reply(q, zone, addresses);
+    }
+    return build_dns_reply(q, zones.front(), addresses);  // not ours: refused, as a single zone refuses it
+}
+
 }  // namespace bound

@@ -251,6 +251,39 @@ TEST(Dns, AnswersOnlyForItsZone) {
     EXPECT_EQ(error.questions, 0);
 }
 
+TEST(Dns, AnswersForSeveralZones) {
+    // One seeder serving both seed names: each resolves from either host, with its own NS record.
+    DnsZone second = zone();
+    second.host = "seed2.example.org";
+    second.nameserver = "ns2.example.org";
+    const std::vector<DnsZone> zones{zone(), second};
+    const std::vector<NetAddress> nodes = many(3, 0);
+    const auto ask_zones = [&](const Bytes& q) {
+        const std::optional<DnsQuery> parsed = parse_dns_query(q);
+        if (!parsed) throw std::logic_error("the test's query didn't parse");
+        return read_reply(build_dns_reply(*parsed, std::span<const DnsZone>(zones), nodes));
+    };
+
+    Reply r = ask_zones(query(11, "seed.example.org", dns::kTypeA));
+    EXPECT_EQ(r.rcode(), dns::kNoError);
+    EXPECT_EQ(r.answers.size(), 3u);
+    r = ask_zones(query(12, "seed2.example.org", dns::kTypeA));
+    EXPECT_EQ(r.rcode(), dns::kNoError);
+    ASSERT_EQ(r.answers.size(), 3u);
+    EXPECT_EQ(r.answers[0].type, dns::kTypeA);
+
+    r = ask_zones(query(13, "seed2.example.org", dns::kTypeNS));
+    ASSERT_EQ(r.answers.size(), 1u);
+    EXPECT_EQ(r.answers[0].rdata, (Bytes{3, 'n', 's', '2', 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'o', 'r', 'g', 0}));
+    r = ask_zones(query(14, "seed.example.org", dns::kTypeNS));
+    ASSERT_EQ(r.answers.size(), 1u);
+    EXPECT_EQ(r.answers[0].rdata, (Bytes{2, 'n', 's', 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'o', 'r', 'g', 0}));
+
+    EXPECT_EQ(ask_zones(query(15, "other.seed2.example.org", dns::kTypeA)).rcode(), dns::kNXDomain);
+    EXPECT_EQ(ask_zones(query(16, "seed3.example.org", dns::kTypeA)).rcode(), dns::kRefused);
+    EXPECT_EQ(ask_zones(query(17, "google.com", dns::kTypeA)).rcode(), dns::kRefused);
+}
+
 // The whole seeder on loopback: the crawler finds a real node and what it knows, and the DNS
 // server hands the node out.
 TEST(Seeder, CrawlsANodeAndServesIt) {

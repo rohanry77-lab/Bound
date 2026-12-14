@@ -290,8 +290,15 @@ build evidence from the exact HEAD commit follows in "Clean-build evidence" belo
   `seed2.bound.sarl`). Each seeder evidently serves only its own name. Public resolution
   still returns both IPs for both names and fresh nodes sync via either host, so basic
   operation works, but there is no cross-coverage: if one host is down, one name dies.
-  Fix (host operators): serve both zones on both seeders. Adding an operator/region
-  independent of GCP/Azure also remains outstanding.
+  Fix (host operators): serve both zones on both seeders. **Local multi-zone implementation
+  completed 2026-12-14 (uncommitted, not deployed):** `bound-seeder` now accepts repeated
+  `--host/--ns/--mbox` (paired by position, single `--ns` shared, duplicates rejected), one
+  `DnsServer` serving all configured zones; new `Dns.AnswersForSeveralZones` test plus the
+  existing seeder tests pass (8/8 `Dns.*`/`Seeder.*`), and a live loopback UDP/53-style test
+  on port 15353 answered NOERROR for both `seed.bound.sarl` and `seed2.bound.sarl` from one
+  process (REFUSED for other names). Production deployment on the GCP/Azure hosts still
+  needs host access and owner approval; adding an operator/region independent of GCP/Azure
+  also remains outstanding.
 - **Second-machine wallet restore — BLOCKED (no second machine); same-host rehearsal PASS.**
   Isolated rehearsal in disposable regtest data dirs on this host: created a wallet, mined
   101 blocks (100.00000000 spendable), `dumpseed` over loopback RPC, restored into a second
@@ -358,7 +365,8 @@ Termux host — **local packages, not official release assets** (the official v1
   `cmake --preset msvc -DBOUND_GUI=ON -DBOUND_BUILD_TESTS=ON`, build, `ctest`, and
   `contrib/release/package-windows.ps1 -RequireInstaller`. The MinGW core build above proves
   the core code compiles for win64; it is **not** a substitute for the Inno Setup installer
-  or the Qt wallet.
+  or the Qt wallet. **MinGW verification never proves MSVC compatibility** — only a native
+  MSVC build+test of bound-qt and the installer counts.
 - **Official Linux x86_64/aarch64 release tarballs — BLOCKED** on the same tagging/push
   decision: the workflow (`package-linux.sh`, vcpkg triplets) must run on CI or a release
   host after the owner approves the tag (commands below).
@@ -389,11 +397,11 @@ level during the port probe while their processes remained alive.
 | 1 | Approved files committed locally | PASS | `8f95736` (36 files: Phase 5/6, hardening, tests, docs) + `c2eace6` (evidence doc); excluded pre-existing modifications (`CMakeLists.txt`, `src/core/params.cpp`, `README.md`, `docs/milestone-10.md`) and all data/backup/build artifacts remain unstaged |
 | 2 | Linux builds current code | PASS (x86_64 local) | `boundd`/`bound-cli`/`bound-explorer`/`bound-seeder`/`bound_tests`/`bound_fuzz` build from committed tree; full C++ suite 427 passed (1 disabled) |
 | 3 | Windows installer | BLOCKED (no Windows host; GitHub dispatch unauthenticated) | v1.1.0 installer evidence stands for `e3549ec` only |
-| 4 | Sanitizers/fuzz | PASS ASan/UBSan+fuzz; BLOCKED TSan execution here | ASan/UBSan build of current code: 427 passed (leak check disabled: Termux `/proc` sandbox). TSan builds but cannot execute on Termux (init memory-map failure even under `setarch -R`); CI TSan evidence remains @ `e3549ec`. `bound_fuzz` 300 runs/target clean |
-| 5 | Release artifacts/checksums | PARTIAL | Local x86_64 tarball assembled from committed-code binaries at `/tmp/opencode/release-artifacts/bound-1.1.0-x86_64-linux-gnu.tar.gz` (SHA-256 `5829b2de…e8df`, contents verified; local packaging, not the official vcpkg workflow). aarch64/Windows artifacts for current code BLOCKED as in #2/#3 |
+| 4 | Sanitizers/fuzz | PASS ASan/UBSan+fuzz; BLOCKED TSan execution here | ASan/UBSan build of current code: 427 passed (leak check disabled: Termux `/proc` sandbox). TSan builds but cannot execute on Termux (init memory-map failure even under `setarch -R`); CI TSan evidence remains @ `e3549ec`. **TSan compilation/configure is not TSan runtime verification** — only a completed TSan run on a compatible native runner counts. `bound_fuzz` 300 runs/target clean |
+| 5 | Release artifacts/checksums | PARTIAL (archive label FAIL) | **Corrected 2026-12-14 — mislabelled archive:** `/tmp/opencode/release-artifacts/bound-1.1.0-x86_64-linux-gnu.tar.gz` (SHA-256 `5829b2dec220460b0f437329af34346df1015e768b21791184b08e58c941e8df`) is named for x86_64, but ELF inspection (`readelf -h` on its `boundd`) shows **Machine: AArch64** (ELF64, machine 183). It is an **AArch64** local archive despite its filename and must never be distributed or relied on as x86_64. (Local packaging, not the official vcpkg workflow; the correctly labelled local AArch64 archive is `fc654058…bfa2b` above, and the official v1.1.0 assets @ `e3549ec` were separately verified with ELF machines 62/183.) Official aarch64/Windows artifacts for current code BLOCKED as in #2/#3 |
 | 6 | Two independent mainnet nodes | BLOCKED | No independent second operator/host available; no node was started for this in this environment |
 | 7 | `minimum_chain_work` | PASS (mainnet + testnet, 2026-12-14) | Mainnet: two-node snapshot at height 6753 recorded in `src/core/params.cpp` (floor = measured work at height 6609, one nominal day behind), asserted by `Networks.MainnetHasAVerifiedMinimumChainWork`; the snapshot was taken outside this environment and is not re-derived here. Testnet: two independently synced data dirs on this host agreed at height 8988 (`0x1910a64b3`), floor = measured work at 7548 (`0xb74fb4bf`, one nominal day behind at 60 s spacing), asserted in the same test; a fresh node built with the floor syncs to tip. Both are same-host/seeds-sourced for testnet, not independent operators |
-| 8 | DNS seeds | PARTIAL | Both names resolve publicly to the same two static IPs (GCP 136.86.151.244, Azure 104.211.211.39); direct UDP/53 queries answered: Azure returned 2 A records, GCP returned 0 answers at probe time. Seed *diversity* remains thin (same two hosts behind both names) |
+| 8 | DNS seeds | PARTIAL | Both names resolve publicly to the same two static IPs (GCP 136.86.151.244, Azure 104.211.211.39); direct UDP/53 queries answered: Azure returned 2 A records, GCP returned 0 answers at probe time. Seed *diversity* remains thin (same two hosts behind both names). **Superseded 2026-12-14 (see completion pass above):** cross-zone UDP/53 queries proved each host serves only its own name (REFUSED for the other) — production diversity **FAIL/BLOCKED**; a local multi-zone fix is implemented and tested but uncommitted and not deployed |
 | 9 | Second-machine wallet restore | BLOCKED | Single machine available; no seed material was exposed or moved |
 | 10 | Mainnet exchange dry run | BLOCKED | Public explorer health endpoint returns 200, but a dry run against a synced mainnet *node* (the helper's RPC path) requires external node infrastructure/authorization |
 | 11 | Reorg drill + incident readiness | PARTIAL | Service-level reorg/reversal proven repeatedly (incl. ETH); incident runbook drafted ([incident-runbook.md](incident-runbook.md), owner fields pending). Live two-node reorg drill not run in this pass |
@@ -594,3 +602,51 @@ python3 contrib/exchange/bound_exchange.py --network mainnet deposits \
 
 Do not run the [launch-day](launch-day.md) steps, move real funds, or publish a "mainnet ready"
 claim until every checklist item above has been run and recorded.
+
+### One-shot completion run (2026-12-14, working tree on `622027c` + uncommitted DNS/docs changes)
+
+- **Builds:** all `build-android` targets build PASS on the current tree. Full suite
+  **442 passed** (1 disabled) — first run showed 27 spurious failures because unset `TMPDIR`
+  makes libstdc++ use the nonexistent `/data/local/tmp`; with a valid `TMPDIR` the same
+  suite passes cleanly (environment artifact, not a code defect).
+- **ASan/UBSan:** fresh ASan+UBSan build of the current tree, full suite **442 passed**
+  (1 disabled) with `detect_leaks=0` (Termux `/proc` sandbox limitation, as before).
+  **Fuzz:** self-mutating `bound_fuzz all --runs 300` clean on all 11 targets.
+  **TSan:** still compile-only here — runtime execution fails in proot/Termux even under
+  `setarch -R`; never counted as runtime verification.
+- **Isolated MAINNET node (dedicated `/tmp` datadir, `--nolisten`, RPC loopback 7332):**
+  synced from genesis to tip **6766** (`5eb53152…e22f`) in ~25 s from both seed peers
+  (`104.211.211.39:7333`, `136.86.151.244:7333`, `/boundd:1.0.0/`); headers = blocks =
+  6766, chainwork `0x21b59b702fb5`. **minimum_chain_work independently re-verified:**
+  chainwork at height 6609 from the freshly synced chain is exactly the params floor
+  `…2138b73806a6`. No wallet was created or unlocked in that datadir (no-wallet error
+  confirmed); node stopped gracefully at 6766. This is one locally synced node on this
+  host — **not** two independent operators.
+- **Exchange (isolated dry-run completed 2026-12-14):** the isolated mainnet node was
+  restarted with `--index` (index synced at 6766), a fresh wallet was created in that
+  throwaway `/tmp` datadir only (passphrase/seed held in memory only and discarded — never
+  printed; the wallet is therefore unrecoverable by design and holds no funds), and the
+  read-only helper then passed against real mainnet data: `status` (index synced, wallet
+  locked, balance 0, txcount 0), `status --address` (valid, ismine), `reconcile`
+  (balance/received/sent 0, 0 UTXOs, no deposits), and one-shot `deposits` (exit 0, none).
+  No transactions, signing, or withdrawals. This proves the helper↔mainnet-node RPC/index
+  path; a funded exchange lifecycle still needs owner-operated infrastructure.
+- **Release artifact (local, correctly labelled):**
+  `/tmp/opencode/release-current/bound-1.1.0-aarch64-linux-local.tar.gz`, SHA-256
+  `3b468b708efd7b954ee79a46c59abeda6bf5b207ac384a2c65fd90599765ee9a` — all four binaries
+  verified ELF `Machine: AArch64`, matching the filename (contrast the mislabelled
+  x86_64-named/AArch64 archive in item 5). Local only; not an official release asset.
+- **REGTEST stack** (latest boundd, `wallet2/`): height **210744**, txcount **89461**,
+  wallet locked, mining OFF — before and after an environment restart interrupted this
+  run; relaunched with identical configuration and verified via RPC + UI. Rollback binary
+  preserved at `/tmp/opencode/boundd-4b6c27b.bak`; pre-restart datadir copy at
+  `backups/wallet2-pre-restart-20261214-150953` (identical at copy time).
+
+**Verdict (2026-12-14): NOT MAINNET READY.** Mandatory items remain BLOCKED, PARTIAL or
+NOT TESTED — including production DNS diversity (FAIL: proved single-zone per host; local
+multi-zone fix uncommitted/undeployed), TSan execution on a native runner, official
+MSVC+Qt Windows installer and current-code official release artifacts, two independent
+mainnet nodes/operators, second-machine wallet restore, off-device port probe, GitLab CI
+pipeline evidence, and the owner/custodian fields in [incident-runbook.md](incident-runbook.md).
+Historical CI/release PASS evidence is scoped to commit `e3549ec` (v1.1.0) only and does
+not cover the current tree.

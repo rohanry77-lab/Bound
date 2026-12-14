@@ -32,7 +32,12 @@ Companion documents: [mainnet readiness](mainnet-readiness.md),
 | Exchange hot-wallet operators / withdrawal approvers | [OWNER TO COMPLETE] |
 | Status page / public announcement channel | GitHub repository and releases (`Sonic-Bound/Bound`); dedicated status page, if any: [OWNER TO COMPLETE] |
 | Backup storage locations and retention | [OWNER TO COMPLETE] |
+| Backup custodians (offline seed/backup holders, per location) | [OWNER TO COMPLETE] |
 | Escalation time targets (ack / mitigate / communicate) | [OWNER TO COMPLETE] |
+| GitLab project administrators / CI runner maintainer | [OWNER TO COMPLETE] |
+| Windows MSVC release-build host custodian (or CI runner approver) | [OWNER TO COMPLETE] |
+| Independent second machine custodian (wallet-restore drills) | [OWNER TO COMPLETE] |
+| Off-device network probe operator (independent network) | [OWNER TO COMPLETE] |
 
 ## 1. Triage and escalation
 
@@ -75,6 +80,17 @@ the tag. SHA-256 checksums ship with each release.
   that any compromise is detected by artifact-attestation verification failures —
   verify attestations on published artifacts during any release-integrity incident.
 
+Evidence distinctions that must hold in any release-integrity incident (see
+[mainnet readiness](mainnet-readiness.md)): **MinGW-w64 cross-builds never prove MSVC
+compatibility** (only a native MSVC build+test of bound-qt and the Inno installer counts);
+**TSan compilation/configuration is not TSan runtime verification** — in the Termux/proot
+environment TSan execution fails at init even under `setarch -R`, so only a completed run
+on a compatible native runner counts; and historical CI/release PASS evidence for `v1.1.0`
+is scoped to commit `e3549ec` only and does not cover later trees. Local archives are not
+official release assets, and an archive's filename architecture must be verified against
+its ELF/PE machine before trust (a local `x86_64`-named tarball was found to contain
+AArch64 binaries — see readiness doc item 5).
+
 ## 3. DNS seed failure, rotation, and malicious peers
 
 **[IMPLEMENTED]** Mainnet seeds in code: `seed.bound.sarl`, `seed2.bound.sarl`, then two
@@ -96,10 +112,17 @@ Failure response, in order:
    is a DNS/seeder-host operation: redeploy `bound-seeder` pointing at validated nodes
    **[OWNER TO COMPLETE — DNS registrar change procedure]**.
 
-**[UNVERIFIED ASSUMPTION]** that seed diversity is sufficient: today both seed names
-resolve to the same two operators in two regions (readiness risk #4,
-[mainnet readiness](mainnet-readiness.md)); adding independent operators is tracked
-there, not assumed here.
+**Verified 2026-12-14 — seed diversity FAIL (production), fix implemented locally:**
+direct UDP/53 queries proved each seed host serves only its own zone name — GCP
+(`136.86.151.244`) answers `seed2.bound.sarl` but REFUSES `seed.bound.sarl`, and Azure
+(`104.211.211.39`) is the exact mirror — so if one host is down, one name dies (basic
+resolution still works via both IPs for both names plus the static fallbacks). A local
+multi-zone `bound-seeder` fix (repeated `--host/--ns`, one process serving both names) is
+implemented and tested but **uncommitted and not deployed**; production deployment remains
+**BLOCKED** on seed-host operator access and owner approval (see
+[mainnet readiness](mainnet-readiness.md)). Adding an operator independent of GCP/Azure
+also remains outstanding. Do not treat seed diversity as sufficient until both names answer
+from both seeders in production.
 
 ## 4. Node compromise and safe shutdown
 
@@ -209,3 +232,9 @@ node), `ExchangeDB.backup_to()` snapshots (transaction-guarded; see
    [mainnet readiness](mainnet-readiness.md) where a control was found missing.
 5. Close the loop: every corrective action becomes a tracked, tested change — an
    incident that ends in a chat message has not been fixed.
+6. For any release artifact involved in an incident, verify its SHA-256 **and** that the
+   ELF/PE machine (`readelf -h`: x86_64 = 62, AArch64 = 183; PE = `0x8664`) matches the
+   architecture in its filename before trusting it — a local `x86_64`-named tarball was
+   previously found to contain AArch64 binaries (readiness doc item 5, corrected
+   2026-12-14). Preserve the exact artifact bytes as found; do not rename or rebuild it
+   in place.

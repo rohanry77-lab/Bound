@@ -7,11 +7,14 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace bound {
 
-// Milestone 8: just enough of DNS (RFC 1035) for a seeder, an authoritative server for one name
-// whose A and AAAA records are the addresses of nodes that are up right now. Bitcoin's seeders
+// Milestone 8: just enough of DNS (RFC 1035) for a seeder, an authoritative server for one or
+// more seed names (each host serving every name it is configured for, so one seed going down
+// does not take its name with it) whose A and AAAA records are the addresses of nodes that are
+// up right now. Bitcoin's seeders
 // (sipa's bitcoin-seeder) do the same.
 //
 // A packet is a 12-byte header (id, flags, four counts), then the question (a name as
@@ -71,6 +74,9 @@ struct DnsZone {
 //  - for any other name: "refused".
 // As many addresses as fit the reply size the query allows; the caller picks which to offer.
 Bytes build_dns_reply(const DnsQuery& query, const DnsZone& zone, std::span<const NetAddress> addresses);
+// The same, for several zones at once: the zone whose name the query is for (an exact match
+// beats a name under a zone) answers, and any other name is refused, exactly as above.
+Bytes build_dns_reply(const DnsQuery& query, std::span<const DnsZone> zones, std::span<const NetAddress> addresses);
 // A reply that is only a header: for a packet with an id but no usable question.
 Bytes build_dns_error(std::uint16_t id, std::uint8_t rcode);
 
