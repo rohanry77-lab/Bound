@@ -141,8 +141,17 @@ TEST(Networks, MainnetHasAVerifiedMinimumChainWork) {
     EXPECT_TRUE(p.minimum_chain_work > arith_uint256(0));
     EXPECT_EQ(p.minimum_chain_work, floor);
     EXPECT_TRUE(p.minimum_chain_work <= snapshot);
-    EXPECT_EQ(testnet_params().minimum_chain_work, arith_uint256(0));
     EXPECT_EQ(regtest_params().minimum_chain_work, arith_uint256(0));
+
+    // Testnet likewise (2026-12-14): two synced nodes agreed at height 8988 with chainwork
+    // 0x1910a64b3; its floor is the measured work one nominal day (1440 blocks) behind, at 7548.
+    const arith_uint256 testnet_snapshot =
+        arith_uint256(uint256::from_hex("00000000000000000000000000000000000000000000000000000001910a64b3").value());
+    const arith_uint256 testnet_floor =
+        arith_uint256(uint256::from_hex("00000000000000000000000000000000000000000000000000000000b74fb4bf").value());
+    EXPECT_TRUE(testnet_params().minimum_chain_work > arith_uint256(0));
+    EXPECT_EQ(testnet_params().minimum_chain_work, testnet_floor);
+    EXPECT_TRUE(testnet_params().minimum_chain_work <= testnet_snapshot);
 }
 
 // Regtest: any CPU finds a block at once and the difficulty never moves. Its subsidy follows

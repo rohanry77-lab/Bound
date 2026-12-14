@@ -52,9 +52,13 @@ ConsensusParams make_testnet() {
         "104.211.211.39",
     };
     // The least work a chain must have before a fresh node stores its headers (docs/hardening.md).
-    // Milestone 16 started the testnet over with BoundHash, so there's no chain to require yet: raise
-    // it as the new one grows.
-    p.minimum_chain_work = 0;
+    // Verified 2026-12-14: two independently synced testnet nodes (separate data dirs) agreed at
+    // height 8988 (tip 809003a6...c308cd2a, chainwork 0x1910a64b3). This floor is the measured
+    // chainwork at height 7548 -- one nominal day (1440 blocks at testnet's 60 s spacing) behind
+    // that snapshot, and the same at that height on both nodes.
+    p.minimum_chain_work = arith_uint256(uint256::from_hex(
+                                              "00000000000000000000000000000000000000000000000000000000b74fb4bf")
+                                              .value());
 
     // Genesis, mined by `boundd genesis`. It pays the all-zero key, which nobody can sign for
     // (a small-order point that libsodium rejects), and its output never enters the UTXO set.

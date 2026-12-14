@@ -22,15 +22,15 @@ Companion documents: [mainnet readiness](mainnet-readiness.md),
 
 | Field | Value |
 |---|---|
-| Incident lead | [OWNER TO COMPLETE] |
+| Incident lead | Project/repository owner (GitHub: `Sonic-Bound/Bound`) |
 | Escalation contacts (24/7) | [OWNER TO COMPLETE] |
-| Release administrators (GitHub repo admins / workflow approvers) | [OWNER TO COMPLETE] |
+| Release administrators (GitHub repo admins / workflow approvers) | Repository owner (GitHub: `Sonic-Bound/Bound`); any additional admins/approvers: [OWNER TO COMPLETE] |
 | Windows code-signing certificate holder (once procured) | [OWNER TO COMPLETE] |
 | DNS zone registrar account holder (`bound.sarl`) | [OWNER TO COMPLETE] |
 | Seed host operators (each seed host) | [OWNER TO COMPLETE] |
 | Explorer host operator | [OWNER TO COMPLETE] |
 | Exchange hot-wallet operators / withdrawal approvers | [OWNER TO COMPLETE] |
-| Status page / public announcement channel | [OWNER TO COMPLETE] |
+| Status page / public announcement channel | GitHub repository and releases (`Sonic-Bound/Bound`); dedicated status page, if any: [OWNER TO COMPLETE] |
 | Backup storage locations and retention | [OWNER TO COMPLETE] |
 | Escalation time targets (ack / mitigate / communicate) | [OWNER TO COMPLETE] |
 

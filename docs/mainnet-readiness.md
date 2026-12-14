@@ -34,11 +34,12 @@ two pre-existing local modifications noted below.
 | Genesis hash | `be44789ea517f65d9c690a4690e45ac5189777ff1d34b1ced3d73c3c20674bad` | `019fd113f42b4265bd706686e723bb46282772e655334b9c024f5c960e7ae8d1` | `50c65d2c8b59bc4dd295e7afa6d42c52a138df9a3b02df467db4c4693d2e0456` |
 | Genesis time | 2026-11-16 10:24:21 UTC | 2026-11-01 00:00:00 UTC | 2026-11-01 00:00:00 UTC |
 | Coinbase maturity | 100 | 100 | 100 |
-| `minimum_chain_work` | measured floor at height 6609¹ | 0 | 0 |
+| `minimum_chain_work` | measured floor at height 6609¹ | measured floor at height 7548¹ | 0 |
 
 ¹ Mainnet's floor is the measured chainwork at height 6609, set 2026-12-14 from a two-node
-snapshot at height 6753 (both nodes agreed: tip `3c608905…e60`, chainwork `0x21acbfe1de32`);
-see "Update 2026-12-14" below. Testnet's floor is still 0.
+snapshot at height 6753 (both nodes agreed: tip `3c608905…e60`, chainwork `0x21acbfe1de32`).
+Testnet's floor is the measured chainwork at height 7548, set the same day from two agreeing
+synced nodes at height 8988 (chainwork `0x1910a64b3`). See "Update 2026-12-14" below.
 
 ² Regtest deliberately uses mainnet's 210,000-block halving schedule. Verified against the built
 core library: 50 BOUND through height 209,999, 25 BOUND from 210,000, 12.5 BOUND from 420,000, and
@@ -253,8 +254,9 @@ release-candidate table below is superseded where they conflict):
 - **`minimum_chain_work` set on mainnet** to the measured chainwork at height 6609
   (`0x2138b73806a6…`), derived from the two-node snapshot at height 6753 recorded in
   `src/core/params.cpp`; `Networks.MainnetHasAVerifiedMinimumChainWork` asserts
-  `0 < floor <= snapshot` and that testnet/regtest stay 0. The snapshot was taken outside this
-  environment; it is recorded in the code comment, not re-derived here.
+  `0 < floor <= snapshot` and that regtest stays 0 (testnet's floor was set later the same
+  day, in the completion pass below). The snapshot was taken outside this environment; it is
+  recorded in the code comment, not re-derived here.
 - **Tests are now opt-in at configure time** (`BOUND_BUILD_TESTS`, default OFF): release and
   packaging builds no longer require GoogleTest to be installed. CI passes
   `-DBOUND_BUILD_TESTS=ON` explicitly in every job that builds or runs tests
@@ -268,6 +270,87 @@ release-candidate table below is superseded where they conflict):
   restarted: they still run the pre-change `build-android/boundd` binary, so picking up the
   storage lock and directory syncs requires an operator restart of that node.
 
+### Completion pass 2026-12-14 — remaining readiness tasks
+
+Each item classified **PASS / FAIL / BLOCKED / NOT TESTED** with same-day evidence. Local
+build evidence from the exact HEAD commit follows in "Clean-build evidence" below.
+
+- **Testnet `minimum_chain_work` — PASS.** Two fresh testnet data dirs synced independently
+  (both seeds as sources) and agreed exactly at height 8988: tip
+  `809003a6…c308cd2a`, chainwork `0x1910a64b3`. Measured work at height 7548 (one nominal day
+  behind at 60 s spacing) was `0xb74fb4bf` on **both** nodes; that is now testnet's floor in
+  `src/core/params.cpp`, asserted in `Networks.MainnetHasAVerifiedMinimumChainWork`
+  (`Networks.*` 7/7 pass). A third fresh node built with the floor synced to the same tip.
+  Caveat: both verifications ran on this one host (separate data dirs, same seeds/network
+  path), not on independent operators' machines.
+- **DNS seed diversity — BLOCKED (proven defect on seed hosts; fix needs host access).**
+  Direct UDP/53 queries 2026-12-14: GCP `136.86.151.244` answers `seed2.bound.sarl` with
+  2 A records but returns REFUSED (rcode 5, 0 answers) for `seed.bound.sarl`; Azure
+  `104.211.211.39` is the exact mirror (answers `seed.bound.sarl`, REFUSED for
+  `seed2.bound.sarl`). Each seeder evidently serves only its own name. Public resolution
+  still returns both IPs for both names and fresh nodes sync via either host, so basic
+  operation works, but there is no cross-coverage: if one host is down, one name dies.
+  Fix (host operators): serve both zones on both seeders. Adding an operator/region
+  independent of GCP/Azure also remains outstanding.
+- **Second-machine wallet restore — BLOCKED (no second machine); same-host rehearsal PASS.**
+  Isolated rehearsal in disposable regtest data dirs on this host: created a wallet, mined
+  101 blocks (100.00000000 spendable), `dumpseed` over loopback RPC, restored into a second
+  fresh data dir — the restored wallet derived the *identical* first address and, once its
+  chain synced to the same height (101), reported the identical balance (100.00000000).
+  Wallet integrity, key derivation and balances verified end-to-end. This is **not** a
+  second-machine test: the genuine article still needs an independent machine, offline
+  transfer of the 24 words, and a wipe of the test data dir afterwards (procedure as
+  previously written). Seed material from the rehearsal was destroyed with the test dirs;
+  production data (`wallet2/`) was not touched.
+- **Exchange dry-run — PASS (evidence reused; no regression risk).** The complete
+  lifecycle (deposits, trading, Decimal accounting, withdrawal plan/broadcast path,
+  confirmations, reorg/refund handling) was proven 2026-12-13 in the Phase 5/6 test suites
+  and the regtest drill recorded above. Since that evidence, commits `4b6c27b` and this
+  pass touched only storage, consensus params (node policy), CMake/CI and docs — no
+  exchange, web or RPC code changed — so no re-run was required.
+- **Port probe — PASS for bindings, FAIL for service health (pre-existing).** Loopback
+  bindings confirmed from process command lines and connection probes: web wallet
+  `--host 127.0.0.1` (8765), Control Center `--host 127.0.0.1` (8766), node RPC loopback
+  (18545). No unintended public binding was found, so nothing was changed. However, at
+  probe time the web UI (8765) accepted no connection from this network namespace and
+  Control Center (8766) accepted TCP but never answered HTTP, and the regtest node's RPC
+  (18545) accepted TCP but did not answer a `bound-cli` call (timed out after 120 s;
+  probe killed). These services were already in that state before this pass and were not
+  restarted (see regtest restart below). An off-device probe confirming only 7333 (and,
+  for testnet, 18333) reachable from the internet remains **NOT TESTED** — it cannot be
+  done from the device itself.
+- **Incident runbook — PARTIAL (provable fields filled; contacts still outstanding).**
+  Filled from known facts only: incident lead and release administrators = repository
+  owner (GitHub `Sonic-Bound/Bound`), status channel = GitHub repo/releases. Still
+  `[OWNER TO COMPLETE]`: 24/7 escalation contacts, code-signing holder, DNS registrar
+  holder, seed/explorer host operators, exchange withdrawal approvers, off-site backup
+  locations/retention, and escalation time targets. Nothing was invented.
+- **Regtest restart — NOT DONE (awaiting explicit confirmation).** The running node
+  (PID 3481, `build-android/boundd --regtest --datadir wallet2 … --rpcport 18545
+  --nolisten`) predates the storage-hardening commit: the binary file has since been
+  replaced, but the process still runs the old code in memory, and the web (8765) and
+  Control Center (8766) processes depend on it. A safe, reversible procedure is prepared
+  in "Regtest restart procedure" below; it was **not** executed.
+
+### Regtest restart procedure (prepared, NOT executed — needs explicit confirmation)
+
+Current state: old-binary `boundd` (regtest, `wallet2`, RPC 18545, `--nolisten`) plus web
+wallet (8765) and Control Center (8766) on top of it; all three were unresponsive at HTTP/RPC
+level during the port probe while their processes remained alive.
+
+1. Confirm no production funds activity is in flight in the web wallet/Control Center.
+2. Stop in dependency order: Control Center (8766) → web wallet (8765) → `boundd` (18545),
+   using graceful termination; verify each PID has exited and `wallet2` is unlocked
+   (LevelDB `.lock` free) before starting anything.
+3. Start the current `build-android/boundd` (storage-hardening build) with the *same*
+   arguments (`--regtest --datadir wallet2 node --rpcport 18545 --nolisten`); first start
+   creates `blocks/.lock` — expected, not data loss. Verify `getblockchaininfo` answers on
+   18545 and height/tip match the pre-restart values recorded before stopping.
+4. Restart the web wallet (8765), verify it answers and can read the node; then Control
+   Center (8766), verify its page/API answers. Rollback at any step: stop the new processes
+   and restart the previous command lines; no data migration is involved in either direction.
+5. Record new PIDs, heights and the restart time in this section after execution.
+
 ### Release-candidate status (2026-12-13, local commits `8f95736` + `c2eace6` + docs)
 
 | # | Item | Status | Evidence |
@@ -278,7 +361,7 @@ release-candidate table below is superseded where they conflict):
 | 4 | Sanitizers/fuzz | PASS ASan/UBSan+fuzz; BLOCKED TSan execution here | ASan/UBSan build of current code: 427 passed (leak check disabled: Termux `/proc` sandbox). TSan builds but cannot execute on Termux (init memory-map failure even under `setarch -R`); CI TSan evidence remains @ `e3549ec`. `bound_fuzz` 300 runs/target clean |
 | 5 | Release artifacts/checksums | PARTIAL | Local x86_64 tarball assembled from committed-code binaries at `/tmp/opencode/release-artifacts/bound-1.1.0-x86_64-linux-gnu.tar.gz` (SHA-256 `5829b2de…e8df`, contents verified; local packaging, not the official vcpkg workflow). aarch64/Windows artifacts for current code BLOCKED as in #2/#3 |
 | 6 | Two independent mainnet nodes | BLOCKED | No independent second operator/host available; no node was started for this in this environment |
-| 7 | `minimum_chain_work` | PASS (mainnet, 2026-12-14) | Set from the two-node snapshot at height 6753 recorded in `src/core/params.cpp` (floor = measured work at height 6609, one nominal day behind); asserted by `Networks.MainnetHasAVerifiedMinimumChainWork`. The snapshot itself was taken outside this environment and is not re-derived here. Testnet still `0` |
+| 7 | `minimum_chain_work` | PASS (mainnet + testnet, 2026-12-14) | Mainnet: two-node snapshot at height 6753 recorded in `src/core/params.cpp` (floor = measured work at height 6609, one nominal day behind), asserted by `Networks.MainnetHasAVerifiedMinimumChainWork`; the snapshot was taken outside this environment and is not re-derived here. Testnet: two independently synced data dirs on this host agreed at height 8988 (`0x1910a64b3`), floor = measured work at 7548 (`0xb74fb4bf`, one nominal day behind at 60 s spacing), asserted in the same test; a fresh node built with the floor syncs to tip. Both are same-host/seeds-sourced for testnet, not independent operators |
 | 8 | DNS seeds | PARTIAL | Both names resolve publicly to the same two static IPs (GCP 136.86.151.244, Azure 104.211.211.39); direct UDP/53 queries answered: Azure returned 2 A records, GCP returned 0 answers at probe time. Seed *diversity* remains thin (same two hosts behind both names) |
 | 9 | Second-machine wallet restore | BLOCKED | Single machine available; no seed material was exposed or moved |
 | 10 | Mainnet exchange dry run | BLOCKED | Public explorer health endpoint returns 200, but a dry run against a synced mainnet *node* (the helper's RPC path) requires external node infrastructure/authorization |
@@ -390,7 +473,8 @@ because the code exists; mark it done when the check was run.
 - [x] **Set `minimum_chain_work` (mainnet).** Set 2026-12-14 to the measured chainwork at height
       6609 from the two-node snapshot at height 6753 (see `src/core/params.cpp` and the
       `Networks.MainnetHasAVerifiedMinimumChainWork` test), so a low-work header flood can't make a
-      fresh node store a fake chain. Testnet's remains `0` until its chain grows. This is a node
+      fresh node store a fake chain. Testnet's was set the same day (floor = measured work at
+      height 7548 from two agreeing synced nodes at 8988; fresh-node sync verified). This is a node
       policy change, not a consensus change; ship it in a release with tests.
 - [ ] **Two independent mainnet nodes agree.** Sync a second node on a different provider and
       compare tip hash, height and chain work.
@@ -423,10 +507,10 @@ because the code exists; mark it done when the check was run.
 1. **No real mainnet chain has been validated in this environment.** The genesis and consensus
    tests pass, but a live mainnet sync, a second independent node, and a chain-work snapshot are
    still required.
-2. **`minimum_chain_work` is set on mainnet, still 0 on testnet.** Mainnet's floor is the measured
-   work at height 6609 (2026-12-14 snapshot); raise it each release as the chain grows, and set
-   testnet's once its chain has comparable work. Headers presync limits memory below the floor but
-   is not a substitute for a real minimum.
+2. **`minimum_chain_work` is set on mainnet and testnet.** Mainnet's floor is the measured work
+   at height 6609, testnet's at height 7548 (both 2026-12-14 snapshots); raise each release as
+   the chains grow. Headers presync limits memory below the floor but is not a substitute for a
+   real minimum.
 3. **No checkpoint or assume-valid mechanism.** A fresh node trusts the most-work chain it sees.
    This is normal for a young chain but worth documenting for exchanges.
 4. **Seed diversity is thin.** Both seed names currently resolve to the same two static addresses;
