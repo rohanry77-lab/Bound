@@ -29,14 +29,18 @@ two pre-existing local modifications noted below.
 | P2P / RPC ports | 7333 / 7332 | 18333 / 18332 | 18544 / 18543 |
 | Address version | `0x46fb` (`B…`) | `0xf0` (`9…`) | `0xf0` (`9…`) |
 | Block spacing | 600 s | 60 s | 600 s |
-| Subsidy | 50 BOUND, halving 210,000 | 5 BOUND, halving 2,100,000 | 50 BOUND, halving 210,000¹ |
+| Subsidy | 50 BOUND, halving 210,000 | 5 BOUND, halving 2,100,000 | 50 BOUND, halving 210,000² |
 | Difficulty | ASERT, every block, never below limit | daily retarget, max 4× | fixed |
 | Genesis hash | `be44789ea517f65d9c690a4690e45ac5189777ff1d34b1ced3d73c3c20674bad` | `019fd113f42b4265bd706686e723bb46282772e655334b9c024f5c960e7ae8d1` | `50c65d2c8b59bc4dd295e7afa6d42c52a138df9a3b02df467db4c4693d2e0456` |
 | Genesis time | 2026-11-16 10:24:21 UTC | 2026-11-01 00:00:00 UTC | 2026-11-01 00:00:00 UTC |
 | Coinbase maturity | 100 | 100 | 100 |
-| `minimum_chain_work` | 0 (open risk) | 0 | 0 |
+| `minimum_chain_work` | measured floor at height 6609¹ | 0 | 0 |
 
-¹ Regtest deliberately uses mainnet's 210,000-block halving schedule. Verified against the built
+¹ Mainnet's floor is the measured chainwork at height 6609, set 2026-12-14 from a two-node
+snapshot at height 6753 (both nodes agreed: tip `3c608905…e60`, chainwork `0x21acbfe1de32`);
+see "Update 2026-12-14" below. Testnet's floor is still 0.
+
+² Regtest deliberately uses mainnet's 210,000-block halving schedule. Verified against the built
 core library: 50 BOUND through height 209,999, 25 BOUND from 210,000, 12.5 BOUND from 420,000, and
 0 from the 64th halving. This affects regtest only; mainnet and testnet consensus are unchanged.
 The `Networks.RegtestNeverRetargets` expectation and the related comments/docs were updated to
@@ -228,10 +232,41 @@ explicit tagging decision.
   payout/ledger reconciliation end-to-end (actual chain fee 0.00000191 vs 0.01
   reserved) on disposable wallets only.
 - **Before any production mining start:** the external blockers below must clear —
-  in particular a genuine `minimum_chain_work` snapshot (a fresh node otherwise
-  accepts the most-work chain it is fed, mitigated only by presync limits), an
-  external port probe confirming only 7333 is reachable, and a tested seed backup
-  restore on a second machine. Do not start mining to "test" these.
+  in particular (mainnet's `minimum_chain_work` snapshot is now set, 2026-12-14: see
+  the update above) an external port probe confirming only 7333 is reachable, and a
+  tested seed backup restore on a second machine. Do not start mining to "test" these.
+
+### Update 2026-12-14 (storage hardening, `minimum_chain_work`, optional tests)
+
+Verified locally on this Termux host against the uncommitted working tree (the 2026-12-13
+release-candidate table below is superseded where they conflict):
+
+- **Block storage hardened** (`src/core/storage.*`): `MemoryBlockStore` and
+  `FlatFileBlockStore` are now thread-safe, share one `kMaxRecordSize` cap enforced on append
+  and read, the flat store takes an exclusive directory lock (`.lock`, flock/LockFileEx) so a
+  second writer fails to open instead of handing out duplicate `BlockPos` values, new files and
+  the block directory are fsynced (file *and* directory entry), and a pre-existing file larger
+  than a 32-bit offset can name rotates instead of wrapping. Covered by new tests in
+  `tests/test_storage.cpp` (concurrency, one-writer, oversized record, >4 GiB sparse file,
+  numbering gaps, oversized block, rotation boundaries, truncated payload) and
+  `CrashTest.AnyWriteCanBeTheLastOnDisk` in `tests/test_persistence.cpp`.
+- **`minimum_chain_work` set on mainnet** to the measured chainwork at height 6609
+  (`0x2138b73806a6…`), derived from the two-node snapshot at height 6753 recorded in
+  `src/core/params.cpp`; `Networks.MainnetHasAVerifiedMinimumChainWork` asserts
+  `0 < floor <= snapshot` and that testnet/regtest stay 0. The snapshot was taken outside this
+  environment; it is recorded in the code comment, not re-derived here.
+- **Tests are now opt-in at configure time** (`BOUND_BUILD_TESTS`, default OFF): release and
+  packaging builds no longer require GoogleTest to be installed. CI passes
+  `-DBOUND_BUILD_TESTS=ON` explicitly in every job that builds or runs tests
+  (`.github/workflows/ci.yml`); the packaging scripts needed no change.
+- **`src/app/datadir.h`**: environment lookup uses `getenv` on every platform (MinGW lacks
+  plain `_dupenv_s`; nothing here sets variables while reading them).
+- **Evidence:** full C++ suite **441 passed** (1 documented disabled,
+  `BoundHash.Speed`), self-mutating fuzz 300 runs/target clean, and a fresh default configure
+  (no GTest) plus full build of `boundd`/`bound-cli`/`bound-explorer`/`bound-seeder`/`bound_fuzz`
+  succeeds on this host. The running regtest node and web/control-center servers were **not**
+  restarted: they still run the pre-change `build-android/boundd` binary, so picking up the
+  storage lock and directory syncs requires an operator restart of that node.
 
 ### Release-candidate status (2026-12-13, local commits `8f95736` + `c2eace6` + docs)
 
@@ -243,7 +278,7 @@ explicit tagging decision.
 | 4 | Sanitizers/fuzz | PASS ASan/UBSan+fuzz; BLOCKED TSan execution here | ASan/UBSan build of current code: 427 passed (leak check disabled: Termux `/proc` sandbox). TSan builds but cannot execute on Termux (init memory-map failure even under `setarch -R`); CI TSan evidence remains @ `e3549ec`. `bound_fuzz` 300 runs/target clean |
 | 5 | Release artifacts/checksums | PARTIAL | Local x86_64 tarball assembled from committed-code binaries at `/tmp/opencode/release-artifacts/bound-1.1.0-x86_64-linux-gnu.tar.gz` (SHA-256 `5829b2de…e8df`, contents verified; local packaging, not the official vcpkg workflow). aarch64/Windows artifacts for current code BLOCKED as in #2/#3 |
 | 6 | Two independent mainnet nodes | BLOCKED | No independent second operator/host available; no node was started for this in this environment |
-| 7 | `minimum_chain_work` | BLOCKED | Still `0`; requires the item-6 snapshot (exact hex `chainwork` from two agreeing synced nodes). Not guessed |
+| 7 | `minimum_chain_work` | PASS (mainnet, 2026-12-14) | Set from the two-node snapshot at height 6753 recorded in `src/core/params.cpp` (floor = measured work at height 6609, one nominal day behind); asserted by `Networks.MainnetHasAVerifiedMinimumChainWork`. The snapshot itself was taken outside this environment and is not re-derived here. Testnet still `0` |
 | 8 | DNS seeds | PARTIAL | Both names resolve publicly to the same two static IPs (GCP 136.86.151.244, Azure 104.211.211.39); direct UDP/53 queries answered: Azure returned 2 A records, GCP returned 0 answers at probe time. Seed *diversity* remains thin (same two hosts behind both names) |
 | 9 | Second-machine wallet restore | BLOCKED | Single machine available; no seed material was exposed or moved |
 | 10 | Mainnet exchange dry run | BLOCKED | Public explorer health endpoint returns 200, but a dry run against a synced mainnet *node* (the helper's RPC path) requires external node infrastructure/authorization |
@@ -286,8 +321,10 @@ Poll until both report the same tip, then at a common height H record from each:
 **not** the float-rounded `boundd info` chain-work printout). Acceptance: identical
 block hash at height H and identical `chainwork` hex on both nodes, with timestamps.
 
-**`minimum_chain_work` configuration (after the snapshot above only).** Set mainnet's
-value (`src/core/params.cpp`, currently `0` at :116) to the verified snapshot work
+**`minimum_chain_work` configuration (after the snapshot above only). Done for mainnet
+2026-12-14** (floor = snapshot work at height 6609; see the update above and
+`src/core/params.cpp`). For testnet, when its chain has comparable work: set its
+value to the verified snapshot work
 minus a safety margin (e.g. one day of work, measured as the chainwork delta between
 the two snapshots 24 h apart — computed from evidence at execution time, never
 assumed), encoded as `arith_uint256::from_hex("<hex>")`. Verify in a scratch build:
@@ -324,13 +361,14 @@ node with `--index`, using the read-only helper only:
 Plus `withdraw-plan` (prints the exact call, sends nothing) for a small amount.
 No approval, broadcast, or fund movement is part of the dry run.
 
-**Mining pre-start gates (re-audited 2026-12-13).** Verified in code: reward schedule
+**Mining pre-start gates (re-audited 2026-12-13; `minimum_chain_work` updated
+2026-12-14).** Verified in code: reward schedule
 and ASERT parameters, payee address validated at startup, wallet locked by default
 with bounded unlock, loopback RPC with 0600 cookie in a 0700 datadir, exact-Decimal
-payout accounting, and the regtest end-to-end drill. **Not passed:** a genuine
-`minimum_chain_work` snapshot (above), two-node sync agreement, and owner
-authorization to start. Mining must not start until those clear; see the launch
-checklist below.
+payout accounting, and the regtest end-to-end drill. **Not passed:** two-node sync
+agreement recorded in this environment (the snapshot behind mainnet's floor was
+taken externally), and owner authorization to start. Mining must not start until
+those clear; see the launch checklist below.
 
 ## Mainnet launch checklist
 
@@ -349,10 +387,11 @@ because the code exists; mark it done when the check was run.
       and `wallet2/` was untouched.
 - [ ] **Fresh mainnet sync.** Start `boundd --mainnet node` on an empty data directory, let it sync
       to the network tip, and record height, tip hash, chain work and peer count.
-- [ ] **Set `minimum_chain_work`.** After the sync, raise mainnet's value to a recent chain-work
-      snapshot (and testnet's after its chain grows) so a low-work header flood can't make a fresh
-      node store a fake chain. This is a node policy change, not a consensus change; ship it in a
-      release with tests.
+- [x] **Set `minimum_chain_work` (mainnet).** Set 2026-12-14 to the measured chainwork at height
+      6609 from the two-node snapshot at height 6753 (see `src/core/params.cpp` and the
+      `Networks.MainnetHasAVerifiedMinimumChainWork` test), so a low-work header flood can't make a
+      fresh node store a fake chain. Testnet's remains `0` until its chain grows. This is a node
+      policy change, not a consensus change; ship it in a release with tests.
 - [ ] **Two independent mainnet nodes agree.** Sync a second node on a different provider and
       compare tip hash, height and chain work.
 - [ ] **DNS seeds.** `getent ahostsv4 seed.bound.sarl seed2.bound.sarl` returns the intended
@@ -384,8 +423,10 @@ because the code exists; mark it done when the check was run.
 1. **No real mainnet chain has been validated in this environment.** The genesis and consensus
    tests pass, but a live mainnet sync, a second independent node, and a chain-work snapshot are
    still required.
-2. **`minimum_chain_work` is 0 on mainnet and testnet.** Headers presync limits memory, but it is
-   not a substitute for a real minimum. Raise it after the chain has work.
+2. **`minimum_chain_work` is set on mainnet, still 0 on testnet.** Mainnet's floor is the measured
+   work at height 6609 (2026-12-14 snapshot); raise it each release as the chain grows, and set
+   testnet's once its chain has comparable work. Headers presync limits memory below the floor but
+   is not a substitute for a real minimum.
 3. **No checkpoint or assume-valid mechanism.** A fresh node trusts the most-work chain it sees.
    This is normal for a young chain but worth documenting for exchanges.
 4. **Seed diversity is thin.** Both seed names currently resolve to the same two static addresses;

@@ -17,17 +17,11 @@
 namespace bound {
 
 inline std::optional<std::string> env(const char* name) {
-#ifdef _WIN32
-    char* value = nullptr;
-    std::size_t length = 0;
-    if (_dupenv_s(&value, &length, name) != 0 || value == nullptr) return std::nullopt;
-    std::string result(value);
-    std::free(value);
-    return result;
-#else
+    // getenv on every platform: _dupenv_s besides being MSVC-only (MinGW has no
+    // plain _dupenv_s in its import libs) only matters when another thread may
+    // setenv mid-read, and nothing here ever sets an environment variable.
     const char* value = std::getenv(name);
     return value ? std::optional<std::string>(value) : std::nullopt;
-#endif
 }
 
 // %APPDATA%\BOUND\<network> on Windows, ~/.bound/<network> elsewhere (testnet, mainnet, regtest).

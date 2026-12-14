@@ -8,6 +8,8 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -85,10 +87,17 @@ private:
 
 class BlockStore {
 public:
+    // Far above any valid block (consensus caps a block at 1 MB): an upper bound both stores
+    // enforce on append and on read, so a junk length in a file can't make a reader allocate
+    // without limit, and the two stores agree on what they will hold.
+    static constexpr std::uint32_t kMaxRecordSize = 64 << 20;
+
     virtual ~BlockStore() = default;
 
     // Stores a block and returns where. Durable once it returns, so an index entry pointing here
-    // may be written next. Throws std::runtime_error on failure.
+    // may be written next. Throws std::runtime_error on failure. Safe to call concurrently with
+    // append/read on the same store (each store serializes its own operations); destroying a
+    // store while calls are in flight is not supported.
     virtual BlockPos append(const Block& block) = 0;
     // Throws std::runtime_error (DeserializeError included) if pos doesn't hold a stored block.
     virtual Block read(BlockPos pos) const = 0;
@@ -101,18 +110,24 @@ public:
 
 private:
     std::vector<Bytes> blocks_;  // pos.offset indexes this; pos.file is always 0
+    mutable std::mutex mutex_;   // serializes append/read on this instance
 };
 
 // Bitcoin's blk?????.dat layout: blocks appended to numbered files, a new file once one reaches
 // max_file_size. Each record is the magic "BOND", the block's length (u32) and its bytes; a
 // BlockPos points at the magic. A crash mid-append leaves junk at the end of the last file, which
-// nothing points at; appending simply carries on after it.
+// nothing points at; appending simply carries on after it. Like LevelDbStore it locks its
+// directory: a second store on the same directory, from this process or another, fails to open,
+// because two writers caching their own file size would hand out the same BlockPos.
 class FlatFileBlockStore final : public BlockStore {
 public:
     static constexpr std::uint32_t kDefaultMaxFileSize = 128 << 20;
 
-    // Creates `dir` if needed and continues after the last file already in it.
+    // Creates `dir` if needed, takes its lock, and continues after the last file already in it.
     explicit FlatFileBlockStore(std::filesystem::path dir, std::uint32_t max_file_size = kDefaultMaxFileSize);
+    ~FlatFileBlockStore() override;
+    FlatFileBlockStore(const FlatFileBlockStore&) = delete;
+    FlatFileBlockStore& operator=(const FlatFileBlockStore&) = delete;
 
     BlockPos append(const Block& block) override;
     Block read(BlockPos pos) const override;
@@ -120,10 +135,16 @@ public:
     std::filesystem::path file_path(std::uint32_t file) const;  // dir/blk00000.dat, ...
 
 private:
+    struct Lock;  // the held directory lock, defined with the implementation
+
     std::filesystem::path dir_;
     std::uint32_t max_file_size_;
-    std::uint32_t file_ = 0;  // the file being appended to
-    std::uint32_t size_ = 0;  // its current length
+    std::uint32_t file_ = 0;       // the file being appended to
+    std::uint64_t size_ = 0;       // its current length (wider than a BlockPos offset: a restored
+                                   // file may be bigger than any offset can name, and that must
+                                   // not wrap around silently)
+    std::unique_ptr<Lock> lock_;   // held for as long as this store is (released by ~FlatFileBlockStore)
+    mutable std::mutex mutex_;     // serializes append/read on this instance (not the directory lock above)
 };
 
 }  // namespace bound

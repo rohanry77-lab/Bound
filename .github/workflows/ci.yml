@@ -25,7 +25,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y $LINUX_PACKAGES qt6-base-dev qt6-qpa-plugins
       - name: Configure
-        run: cmake --preset linux
+        run: cmake --preset linux -DBOUND_BUILD_TESTS=ON
       - name: Build
         run: cmake --build --preset linux-debug
       - name: Test
@@ -44,7 +44,7 @@ jobs:
           sudo apt-get install -y $LINUX_PACKAGES
       - name: Build
         run: |
-          cmake -S . -B build/asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBOUND_GUI=OFF -DBOUND_SANITIZE=address,undefined
+          cmake -S . -B build/asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBOUND_GUI=OFF -DBOUND_BUILD_TESTS=ON -DBOUND_SANITIZE=address,undefined
           cmake --build build/asan
       - name: Test
         run: ctest --test-dir build/asan --output-on-failure
@@ -62,7 +62,7 @@ jobs:
           sudo apt-get install -y $LINUX_PACKAGES
       - name: Build
         run: |
-          cmake -S . -B build/tsan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBOUND_GUI=OFF -DBOUND_SANITIZE=thread
+          cmake -S . -B build/tsan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBOUND_GUI=OFF -DBOUND_BUILD_TESTS=ON -DBOUND_SANITIZE=thread
           cmake --build build/tsan --target bound_tests
       - name: Test
         # Recent kernels randomise memory too widely for TSan's layout; setarch -R turns that off.
@@ -130,7 +130,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
           $env:VCPKG_ROOT = $env:VCPKG_INSTALLATION_ROOT
-          cmake --preset msvc -DBOUND_GUI=ON
+          cmake --preset msvc -DBOUND_GUI=ON -DBOUND_BUILD_TESTS=ON
       # Saved as soon as vcpkg has built everything, so a failing test can't cost the next run
       # another hour of Qt.
       - name: Save the vcpkg package cache

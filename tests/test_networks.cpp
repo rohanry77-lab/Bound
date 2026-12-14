@@ -128,6 +128,23 @@ TEST(Networks, MainnetAddressesStartWithB) {
     EXPECT_EQ(decode_address(encode_address(low, main.address_version), AddressVersion(0x46)), std::nullopt);
 }
 
+// Mainnet's anti-DoS floor is the measured chainwork at height 6609, one nominal day
+// (144 blocks) behind the 2026-12-14 two-node snapshot at height 6753 (both nodes:
+// tip 3c608905...e60, chainwork 0x21acbfe1de32). It must stay positive and never
+// exceed a verified snapshot, or a fresh node could refuse the real chain.
+TEST(Networks, MainnetHasAVerifiedMinimumChainWork) {
+    const ConsensusParams& p = mainnet_params();
+    const arith_uint256 snapshot =
+        arith_uint256(uint256::from_hex("000000000000000000000000000000000000000000000000000021acbfe1de32").value());
+    const arith_uint256 floor =
+        arith_uint256(uint256::from_hex("00000000000000000000000000000000000000000000000000002138b73806a6").value());
+    EXPECT_TRUE(p.minimum_chain_work > arith_uint256(0));
+    EXPECT_EQ(p.minimum_chain_work, floor);
+    EXPECT_TRUE(p.minimum_chain_work <= snapshot);
+    EXPECT_EQ(testnet_params().minimum_chain_work, arith_uint256(0));
+    EXPECT_EQ(regtest_params().minimum_chain_work, arith_uint256(0));
+}
+
 // Regtest: any CPU finds a block at once and the difficulty never moves. Its subsidy follows
 // mainnet's 210,000-block halving schedule, so regtest exercises the same halvings as mainnet.
 TEST(Networks, RegtestNeverRetargets) {

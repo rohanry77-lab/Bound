@@ -35,7 +35,10 @@ if(NOT unofficial-sodium_FOUND)
   pkg_check_modules(SODIUM REQUIRED IMPORTED_TARGET libsodium>=1.0.18)
   add_library(unofficial-sodium::sodium ALIAS PkgConfig::SODIUM)
 endif()
-find_package(GTest CONFIG REQUIRED)
+option(BOUND_BUILD_TESTS "Build tests" OFF)
+if(BOUND_BUILD_TESTS)
+  find_package(GTest CONFIG REQUIRED)
+endif()
 find_package(leveldb CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(Threads REQUIRED)
@@ -175,6 +178,7 @@ add_executable(bound-seeder src/app/seeder_main.cpp)
 target_link_libraries(bound-seeder PRIVATE bound_core)
 bound_windows_resources(bound-seeder "BOUND DNS seeder")
 
+if(BOUND_BUILD_TESTS)
 enable_testing()
 add_executable(bound_tests
   tests/test_hex.cpp
@@ -240,6 +244,7 @@ target_compile_definitions(bound_tests PRIVATE BOUND_TEST_DATA_DIR="${CMAKE_SOUR
 
 include(GoogleTest)
 gtest_discover_tests(bound_tests DISCOVERY_MODE PRE_TEST)
+endif()
 
 # Milestone 13: every program answers --version with this version.
 foreach(program boundd bound-cli bound-explorer bound-seeder)
@@ -257,7 +262,7 @@ target_link_libraries(bound_fuzz PRIVATE bound_core)
 if(BOUND_FUZZ STREQUAL "libfuzzer")
   target_compile_definitions(bound_fuzz PRIVATE BOUND_LIBFUZZER)
   target_link_options(bound_fuzz PRIVATE -fsanitize=fuzzer)
-else()
+elseif(BOUND_BUILD_TESTS)
   add_test(NAME fuzz_targets COMMAND bound_fuzz all --runs 300)
 endif()
 

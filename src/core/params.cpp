@@ -113,7 +113,13 @@ ConsensusParams make_mainnet() {
         "136.86.151.244",
         "104.211.211.39",
     };
-    p.minimum_chain_work = 0;  // no chain yet: each release after launch raises it
+    // Verified 2026-12-14: two independently synced mainnet nodes agreed at height 6753
+    // (tip 3c608905...e60, chainwork 0x21acbfe1de32). This floor is the measured chainwork
+    // at height 6609 -- one nominal day (144 blocks) behind that snapshot -- so a fresh
+    // node need not store headers for a chain with less work than the real one had then.
+    p.minimum_chain_work = arith_uint256(uint256::from_hex(
+                                              "00000000000000000000000000000000000000000000000000002138b73806a6")
+                                              .value());
 
     // Launch day, 16/Nov/2026. The genesis quotes a headline from that day's front page of The
     // Indian Express (the project owner's choice), so nobody can have mined mainnet before that day,

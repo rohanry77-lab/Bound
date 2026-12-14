@@ -270,6 +270,57 @@ TEST(CrashTest, AnyWriteCanBeTheLast) {
     EXPECT_GE(crashes, 10);  // 4 blocks stored, 3 disconnected, 4 connected
 }
 
+// The same cut points, but on the real thing: a synced LevelDB and block files behind the
+// crashing wrappers, with 128-byte block files so the retries cross rotations and file
+// creations. PowerSwitch still models "the write never happened" (it throws before delegating);
+// torn writes on disk are the storage tests' hand-faked partial records, and an actual power
+// cut is beyond what a unit test can stage.
+TEST(CrashTest, AnyWriteCanBeTheLastOnDisk) {
+    const ConsensusParams params = easy_params();
+    const PublicKey alice = test_key("alice").public_key();
+    std::vector<Block> branch;
+    UtxoSet expected;
+    {
+        Chainstate carols(params);
+        for (int i = 0; i < 4; ++i) {
+            branch.push_back(next_block(carols, test_key("carol").public_key()));
+            ASSERT_TRUE(carols.accept_block(branch.back(), kTestNow).accepted());
+        }
+        expected = carols.utxos();
+    }
+
+    int crashes = 0;
+    for (int allowed = 0;; ++allowed) {
+        TempDir dir;
+        {
+            LevelDbStore db(dir.path() / "chainstate");
+            FlatFileBlockStore blocks(dir.path() / "blocks", 128);  // a block a file: rotation everywhere
+            Chainstate chain(params, db, blocks);
+            mine_blocks(chain, alice, 3);
+        }
+        PowerSwitch power(allowed);
+        try {
+            LevelDbStore db(dir.path() / "chainstate");
+            FlatFileBlockStore blocks(dir.path() / "blocks", 128);
+            CrashingStore crashing_db(db, power);
+            CrashingBlockStore crashing_blocks(blocks, power);
+            Chainstate chain(params, crashing_db, crashing_blocks);
+            for (const Block& b : branch) chain.accept_block(b, kTestNow);
+        } catch (const Crash&) {
+            ++crashes;
+        }
+
+        LevelDbStore db(dir.path() / "chainstate");
+        FlatFileBlockStore blocks(dir.path() / "blocks", 128);
+        Chainstate chain(params, db, blocks);
+        for (const Block& b : branch) chain.accept_block(b, kTestNow);
+        EXPECT_EQ(chain.tip().hash, branch.back().hash()) << "power cut after " << allowed << " writes";
+        EXPECT_TRUE(chain.utxos() == expected) << "power cut after " << allowed << " writes";
+        if (!power.cut()) break;
+    }
+    EXPECT_GE(crashes, 10);
+}
+
 TEST(CrashTest, CrashWhileCreating) {
     const ConsensusParams params = easy_params();
     for (int allowed = 0; allowed < 2; ++allowed) {  // before storing genesis, before the first database write
@@ -313,17 +364,19 @@ TEST(DiskPersistence, DamagedBlockFilesAreCaughtAtStartup) {
     const ConsensusParams params = easy_params();
     TempDir dir;
     BlockPos tip;
+    std::filesystem::path tip_file;
     {
         LevelDbStore db(dir.path() / "chainstate");
         FlatFileBlockStore blocks(dir.path() / "blocks");
         Chainstate chain(params, db, blocks);
         mine_blocks(chain, test_key("alice").public_key(), 3);
         tip = chain.tip().pos;
+        tip_file = blocks.file_path(tip.file);  // the file the tip actually lives in, rotation or not
     }
     {
         // Change a byte of the tip block's timestamp: 8 bytes of record header, then the time
         // sits 68 bytes into the block header.
-        std::fstream f(dir.path() / "blocks" / "blk00000.dat", std::ios::binary | std::ios::in | std::ios::out);
+        std::fstream f(tip_file, std::ios::binary | std::ios::in | std::ios::out);
         f.seekp(tip.offset + 8 + 68);
         f.put(static_cast<char>(0x7f));
     }

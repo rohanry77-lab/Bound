@@ -9,14 +9,18 @@
 #include <gtest/gtest.h>
 #include <leveldb/db.h>
 
+#include <atomic>
+#include <barrier>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 using namespace bound;
@@ -101,6 +105,86 @@ Block sample_block(std::string_view memo) {
 
 std::uint32_t record_size(const Block& b) { return static_cast<std::uint32_t>(8 + b.serialize().size()); }
 
+// Appends raw bytes to a block file by hand, the way an earlier run's crash (or this test's
+// faked one) leaves them behind.
+void append_raw(const std::filesystem::path& path, const Bytes& bytes) {
+    std::ofstream f(path, std::ios::binary | std::ios::app);
+    f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+}
+
+// One whole record for `b` — magic, length, bytes — as a block file written by another run holds.
+Bytes record_bytes(const Block& b) {
+    const Bytes data = b.serialize();
+    ByteWriter w;
+    w.bytes(bytes_of("BOND"));
+    w.u32(static_cast<std::uint32_t>(data.size()));
+    w.bytes(data);
+    return w.data();
+}
+
+// One instance, many threads: appends must never hand out the same position twice, and reads of
+// already-published positions must keep answering with the block that was put there while another
+// thread appends. Threads start together on a barrier, collect into their own slots, and do fixed
+// amounts of work, so no sleeps are involved and even the fsync-per-append flat store stays fast.
+void check_store_under_concurrency(BlockStore& store) {
+    const auto memo_for = [](int thread, int i) { return std::to_string(thread) + "-" + std::to_string(i); };
+    constexpr int kThreads = 4;
+    constexpr int kPerThread = 8;
+
+    std::vector<std::vector<BlockPos>> positions(kThreads);
+    {
+        std::barrier start(kThreads + 1);
+        std::vector<std::thread> threads;
+        for (int t = 0; t < kThreads; ++t) {
+            threads.emplace_back([&, t] {
+                start.arrive_and_wait();
+                positions[t].reserve(kPerThread);
+                for (int i = 0; i < kPerThread; ++i) positions[t].push_back(store.append(sample_block(memo_for(t, i))));
+            });
+        }
+        start.arrive_and_wait();
+        for (std::thread& thread : threads) thread.join();
+    }
+
+    std::vector<BlockPos> published;
+    std::set<std::pair<std::uint32_t, std::uint32_t>> seen;
+    for (int t = 0; t < kThreads; ++t) {
+        ASSERT_EQ(positions[t].size(), kPerThread);
+        for (int i = 0; i < kPerThread; ++i) {
+            const BlockPos pos = positions[t][i];
+            EXPECT_TRUE(seen.insert({pos.file, pos.offset}).second) << "duplicate BlockPos from thread " << t;
+            EXPECT_EQ(store.read(pos), sample_block(memo_for(t, i)));
+            published.push_back(pos);
+        }
+    }
+    ASSERT_EQ(published.size(), kThreads * kPerThread);
+
+    constexpr int kReaders = 3;
+    constexpr int kReadsEach = 40;
+    std::atomic<int> mismatches{0};
+    std::barrier start(kReaders + 1);
+    std::vector<std::thread> readers;
+    for (int r = 0; r < kReaders; ++r) {
+        readers.emplace_back([&, r] {
+            start.arrive_and_wait();
+            for (int n = 0; n < kReadsEach; ++n) {
+                const std::size_t idx = static_cast<std::size_t>(r * 7 + n) % published.size();
+                const int t = static_cast<int>(idx / kPerThread);
+                const int i = static_cast<int>(idx % kPerThread);
+                try {
+                    if (!(store.read(published[idx]) == sample_block(memo_for(t, i)))) ++mismatches;
+                } catch (...) {
+                    ++mismatches;
+                }
+            }
+        });
+    }
+    start.arrive_and_wait();
+    for (int i = 0; i < kPerThread; ++i) (void)store.append(sample_block("writer-" + std::to_string(i)));
+    for (std::thread& reader : readers) reader.join();
+    EXPECT_EQ(mismatches.load(), 0);
+}
+
 }  // namespace
 
 TEST(MemoryStore, KeepsTheContract) {
@@ -179,6 +263,31 @@ TEST(MemoryBlockStore, StoresAndReads) {
     EXPECT_THROW(store.read({0, 7}), std::runtime_error);
 }
 
+TEST(MemoryBlockStore, ConcurrentAppendsAndReads) {
+    MemoryBlockStore store;
+    check_store_under_concurrency(store);
+}
+
+TEST(FlatFileBlockStore, ConcurrentAppendsAndReads) {
+    TempDir dir;
+    FlatFileBlockStore store(dir.path());
+    check_store_under_concurrency(store);
+}
+
+TEST(BlockStore, BothStoresRejectAnOversizedBlock) {
+    Block big = sample_block("big");
+    big.txs[0].memo.assign(BlockStore::kMaxRecordSize + 1, 0x41);  // one byte past what either store will hold
+
+    MemoryBlockStore memory;
+    EXPECT_THROW(memory.append(big), std::runtime_error);
+    EXPECT_THROW(memory.read({0, 0}), std::runtime_error);  // nothing was stored
+
+    TempDir dir;
+    FlatFileBlockStore flat(dir.path());
+    EXPECT_THROW(flat.append(big), std::runtime_error);
+    EXPECT_FALSE(std::filesystem::exists(flat.file_path(0)));  // and nothing was written
+}
+
 TEST(FlatFileBlockStore, AppendsRecords) {
     TempDir dir;
     FlatFileBlockStore store(dir.path());
@@ -191,6 +300,19 @@ TEST(FlatFileBlockStore, AppendsRecords) {
     EXPECT_EQ(store.read(pa), a);
     EXPECT_EQ(store.read(pb), b);
     EXPECT_EQ(std::filesystem::file_size(store.file_path(0)), record_size(a) + record_size(b));
+}
+
+// Two stores on one directory would each cache their own file size and hand out the same
+// BlockPos; so, like LevelDbStore, the second one simply fails to open while the first lives.
+TEST(FlatFileBlockStore, OneWriterAtATime) {
+    TempDir dir;
+    {
+        FlatFileBlockStore store(dir.path());
+        EXPECT_THROW({ const FlatFileBlockStore second(dir.path()); }, std::runtime_error);
+        EXPECT_EQ(store.append(sample_block("a")), (BlockPos{0, 0}));  // the writer that holds the lock still works
+    }
+    FlatFileBlockStore reopened(dir.path());  // and the lock is gone with the first store
+    EXPECT_EQ(reopened.append(sample_block("b")), (BlockPos{0, record_size(sample_block("a"))}));
 }
 
 TEST(FlatFileBlockStore, StartsANewFileWhenOneIsFull) {
@@ -233,6 +355,7 @@ TEST(FlatFileBlockStore, IgnoresAHalfWrittenRecord) {
     }
     FlatFileBlockStore store(dir.path());
     const BlockPos pb = store.append(sample_block("b"));
+    EXPECT_EQ(pb, (BlockPos{0, record_size(sample_block("a")) + 6}));  // after a's record and the six junk bytes
     EXPECT_EQ(store.read(pa), sample_block("a"));
     EXPECT_EQ(store.read(pb), sample_block("b"));
 }
@@ -244,6 +367,169 @@ TEST(FlatFileBlockStore, RejectsWhatIsntAStoredBlock) {
     EXPECT_THROW(store.read({pa.file, pa.offset + 1}), std::runtime_error);  // not at a record
     EXPECT_THROW(store.read({pa.file, 1'000'000}), std::runtime_error);       // past the end
     EXPECT_THROW(store.read({5, 0}), std::runtime_error);                    // no such file
+}
+
+// A header claiming more than any record may hold is junk, not a short record: it is rejected
+// for its length before anyone tries to read that much.
+TEST(FlatFileBlockStore, RejectsARecordWithAnImpossibleLength) {
+    TempDir dir;
+    ByteWriter junk;
+    junk.bytes(bytes_of("BOND"));
+    junk.u32(BlockStore::kMaxRecordSize + 1);  // one past the permitted maximum
+    junk.bytes(Bytes(10, 0x42));               // with barely any of it ever written
+    append_raw(dir.path() / "blk00000.dat", junk.data());
+
+    FlatFileBlockStore store(dir.path());
+    bool rejected = false;
+    try {
+        (void)store.read({0, 0});
+    } catch (const std::runtime_error& e) {
+        rejected = true;
+        EXPECT_NE(std::string(e.what()).find("impossible length"), std::string::npos) << e.what();
+    }
+    EXPECT_TRUE(rejected);
+}
+
+// A pre-existing file bigger than any BlockPos offset can name (a restored backup, say) must not
+// wrap the offset around to the front of the file: the store rotates past it instead.
+TEST(FlatFileBlockStore, DoesNotWrapTheOffsetOfAHugeFile) {
+    TempDir dir;
+    const std::filesystem::path huge = dir.path() / "blk00000.dat";
+    { std::ofstream f(huge, std::ios::binary); }
+    constexpr std::uint64_t kOver4GiB = (std::uint64_t{1} << 32) + 4;
+    try {
+        std::filesystem::resize_file(huge, kOver4GiB);  // sparse: holes, not 4 GiB of disk
+    } catch (const std::exception& e) {
+        GTEST_SKIP() << "cannot create a sparse file over 4 GiB here: " << e.what();
+    }
+
+    FlatFileBlockStore store(dir.path());  // the store's own files never get this big
+    EXPECT_EQ(store.append(sample_block("a")), (BlockPos{1, 0}));  // rotated, not wrapped to {0, 4}
+    EXPECT_EQ(std::filesystem::file_size(huge), kOver4GiB);        // the huge file is untouched
+    EXPECT_EQ(store.read({1, 0}), sample_block("a"));
+}
+
+// A gap in the numbering (a lost file, a restored backup): the store must carry on without
+// writing over the files that are still there.
+TEST(FlatFileBlockStore, FillsANumberingGapWithoutTouchingLaterFiles) {
+    TempDir dir;
+    const Block a = sample_block("a");
+    const std::uint32_t rec = record_size(a);
+    append_raw(dir.path() / "blk00000.dat", record_bytes(a));
+    append_raw(dir.path() / "blk00002.dat", record_bytes(a));  // blk00001.dat is missing
+    ASSERT_FALSE(std::filesystem::exists(dir.path() / "blk00001.dat"));
+
+    FlatFileBlockStore store(dir.path(), rec);  // room for exactly one block per file
+    EXPECT_EQ(store.append(sample_block("b")), (BlockPos{1, 0}));                    // rotation fills the hole
+    EXPECT_EQ(std::filesystem::file_size(dir.path() / "blk00000.dat"), rec);        // the first file is untouched
+    EXPECT_EQ(std::filesystem::file_size(dir.path() / "blk00002.dat"), rec);        // and so is the later one
+    EXPECT_EQ(store.append(sample_block("c")), (BlockPos{2, rec}));                 // then carries on inside it
+    EXPECT_EQ(std::filesystem::file_size(dir.path() / "blk00002.dat"), 2 * rec);
+
+    EXPECT_EQ(store.read({0, 0}), a);
+    EXPECT_EQ(store.read({1, 0}), sample_block("b"));
+    EXPECT_EQ(store.read({2, 0}), a);
+    EXPECT_EQ(store.read({2, rec}), sample_block("c"));
+}
+
+// Numbering that starts later: the store picks up the last file it can reach instead of starting
+// again at blk00000.dat.
+TEST(FlatFileBlockStore, PicksUpTheHighestFileWhenTheNumberingStartsLater) {
+    TempDir dir;
+    const Block a = sample_block("a");
+    const std::uint32_t rec = record_size(a);
+    append_raw(dir.path() / "blk00001.dat", record_bytes(a));
+    append_raw(dir.path() / "blk00002.dat", record_bytes(a));
+
+    FlatFileBlockStore store(dir.path(), 3 * rec);
+    EXPECT_EQ(store.append(sample_block("b")), (BlockPos{2, rec}));  // after the block already there
+    EXPECT_FALSE(std::filesystem::exists(dir.path() / "blk00000.dat"));  // no file invented behind it
+    EXPECT_EQ(store.read({1, 0}), a);
+    EXPECT_EQ(store.read({2, rec}), sample_block("b"));
+}
+
+// A block bigger than max_file_size still gets stored: it gets a file to itself, past the limit,
+// and the blocks after it rotate as usual.
+TEST(FlatFileBlockStore, KeepsABlockBiggerThanMaxFileSize) {
+    TempDir dir;
+    const Block a = sample_block("a");
+    BlockPos pa;
+    {
+        FlatFileBlockStore store(dir.path(), 10);  // smaller than any record
+        pa = store.append(a);
+        EXPECT_EQ(pa, (BlockPos{0, 0}));
+        EXPECT_GT(std::filesystem::file_size(store.file_path(0)), 10u);  // only this file runs past the limit
+        EXPECT_EQ(store.read(pa), a);
+        EXPECT_EQ(store.append(sample_block("b")), (BlockPos{1, 0}));  // the next block still rotates
+    }
+
+    FlatFileBlockStore reopened(dir.path(), 10);  // and a restart carries on past the oversized file
+    EXPECT_EQ(reopened.append(sample_block("c")), (BlockPos{2, 0}));
+    EXPECT_EQ(reopened.read(pa), a);
+}
+
+// Restart right after a rotation: the store must carry on in the file it had turned to, not start
+// again at blk00000.dat.
+TEST(FlatFileBlockStore, ResumesTheRightFileAfterARotation) {
+    TempDir dir;
+    const Block a = sample_block("a");
+    const Block b = sample_block("b");
+    BlockPos pa;
+    BlockPos pb;
+    {
+        FlatFileBlockStore store(dir.path(), record_size(a));  // one block per file
+        pa = store.append(a);
+        pb = store.append(b);
+    }
+    ASSERT_EQ(pa, (BlockPos{0, 0}));
+    ASSERT_EQ(pb, (BlockPos{1, 0}));  // the rotation happened before the restart
+
+    FlatFileBlockStore store(dir.path(), record_size(a));
+    const BlockPos pc = store.append(sample_block("c"));
+    EXPECT_EQ(pc, (BlockPos{2, 0}));  // after the last file, not back at zero
+    EXPECT_EQ(store.read(pa), a);
+    EXPECT_EQ(store.read(pb), b);
+    EXPECT_EQ(store.read(pc), sample_block("c"));
+}
+
+// A crash mid-payload leaves a whole header and only part of the block behind it. The next append
+// must go straight on after the wreckage, and nothing may read the half a record that is there.
+TEST(FlatFileBlockStore, RecoversFromATruncatedPayload) {
+    TempDir dir;
+    const Block a = sample_block("a");
+    BlockPos pa;
+    {
+        FlatFileBlockStore store(dir.path());
+        pa = store.append(a);
+    }
+    ByteWriter junk;  // the header promises a kilobyte; ten bytes of it ever reached the disk
+    junk.bytes(bytes_of("BOND"));
+    junk.u32(1000);
+    junk.bytes(Bytes(10, 0x42));
+    append_raw(dir.path() / "blk00000.dat", junk.data());
+    const auto tail = static_cast<std::uint32_t>(junk.data().size());
+
+    FlatFileBlockStore store(dir.path());
+    const BlockPos pb = store.append(sample_block("b"));
+    EXPECT_EQ(pb, (BlockPos{0, record_size(a) + tail}));
+    EXPECT_EQ(store.read(pa), a);
+    EXPECT_EQ(store.read(pb), sample_block("b"));
+    EXPECT_THROW(store.read({0, record_size(a)}), std::runtime_error);  // the header promises a block that isn't there
+}
+
+// Rotation when max_file_size isn't a multiple of the record size: the file stops one record short
+// of the limit instead of running past it.
+TEST(FlatFileBlockStore, StartsANewFileWhenTheNextBlockWontFit) {
+    TempDir dir;
+    const Block a = sample_block("a");
+    const std::uint32_t rec = record_size(a);
+    FlatFileBlockStore store(dir.path(), 2 * rec + 5);  // room for two blocks and a little over
+    EXPECT_EQ(store.append(a), (BlockPos{0, 0}));
+    EXPECT_EQ(store.append(sample_block("b")), (BlockPos{0, rec}));
+    EXPECT_EQ(store.append(sample_block("c")), (BlockPos{1, 0}));  // a third no longer fits
+    EXPECT_EQ(std::filesystem::file_size(store.file_path(0)), 2 * rec);  // two records, never past max
+    EXPECT_EQ(store.read({0, rec}), sample_block("b"));
+    EXPECT_EQ(store.read({1, 0}), sample_block("c"));
 }
 
 TEST(ChainDb, CoinEncoding) {
